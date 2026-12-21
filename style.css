@@ -166,3 +166,15 @@ input:focus{outline:none;border-color:var(--sea)}
 .low .shelf h3{display:none}.low .shelf{padding:3px .4rem}
 .roll .supply{overflow:auto;grid-template-rows:auto auto auto}.roll .market{overflow:visible}
 .low .plus{display:none}
+
+/* hold Ctrl, Shift or Alt to mark a section */
+kbd{font:700 .8em/1 'Hanken Grotesk',system-ui,sans-serif;border:1px solid currentColor;border-radius:.35em;padding:.15em .4em;white-space:nowrap}
+.hint{display:none}.keys{margin:0 0 .9rem;font-size:.9rem;line-height:1.7}
+.game.wide .hint{display:block;width:max-content;margin:.3rem auto 0;font-size:.72rem;opacity:.85}
+@media(hover:none){.game.wide .hint,.keys{display:none}}
+.kb{display:none;position:absolute;z-index:3;left:50%;top:calc(var(--w,60)*.35px);transform:translate(-50%,-50%);min-width:1.7em;padding:.35em .3em .25em;text-align:center;background:#fff;color:var(--ink);border:.12em solid var(--ink);border-radius:.4em;font:800 max(15px,calc(var(--w,60)*.2px))/1 Grandstander,sans-serif}
+.slab .kb{top:50%;font-size:1.2rem}
+.shelf,.market,.hand,.played{transition:opacity .12s}
+.marking .shelf,.marking .market{opacity:.38}
+.mark-money .shelf.money,.mark-points .shelf.points,.mark-market .market{opacity:1;box-shadow:inset 0 0 0 4px var(--red)}
+.mark-money .money .kb,.mark-points .points .kb,.mark-market .market .kb{display:block}

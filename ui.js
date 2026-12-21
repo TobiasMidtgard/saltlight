@@ -35,14 +35,15 @@
   const value = id => { const c = C[id]; if (c.k === 'crew') return ''; const n = c.coin ? (G && G.s && G.s.t ? E.coinOf(G.s, id) : c.coin) : c.per ? '?' : c.light; return `<span class="val">${I(c.coin ? 'coin' : 'light')}${n}</span>`; };
   const setName = id => C[id].x ? ' · ' + E.SETS[C[id].x].n : '';
   const meta = id => `${KIND[C[id].k]}${C[id].trouble ? ', trouble' : ''} · costs ${C[id].c}${setName(id)}`;
+  const kb = o => o.key != null ? `<kbd class="kb" aria-hidden="true">${o.key}</kbd>` : '';   // shown while Ctrl, Shift or Alt is held
   function card(id, o = {}) {
     const c = C[id], full = o.w >= 150 && o.tall, cls = ['card', c.k, c.trouble ? 'trouble' : '', ...(o.cls || [])];
     if (o.live && c.tide && c.tide[0] === tideNow()) cls.push('tdon');
     const label = `${c.n}, ${meta(id)}${o.count != null ? ', ' + o.count + ' left' : ''}. ${c.t}`;
-    return `<button class="${cls.join(' ')}" style="--w:${o.w || 100}" ${o.attr || ''} aria-label="${esc(label)}"><span class="art">${Art.card(id)}</span>${value(id)}<span class="cost">${c.c}</span>${o.count != null ? `<span class="count">${o.count}</span>` : ''}<span class="bd"><b>${soft(c.n)}</b>${full ? `<span class="tx">${textOf(id)}</span>` : (o.w || 100) >= 84 ? chips(id) : ''}</span></button>`;
+    return `<button class="${cls.join(' ')}" style="--w:${o.w || 100}" ${o.attr || ''} aria-label="${esc(label)}"><span class="art">${Art.card(id)}</span>${value(id)}<span class="cost">${c.c}</span>${o.count != null ? `<span class="count">${o.count}</span>` : ''}<span class="bd"><b>${soft(c.n)}</b>${full ? `<span class="tx">${textOf(id)}</span>` : (o.w || 100) >= 84 ? chips(id) : ''}</span>${kb(o)}</button>`;
   }
   // a wide, low tile for the money and points shelves on small screens
-  function slab(id, o) { return `<button class="slab ${C[id].k} ${o.cls.join(' ')}" ${o.attr} aria-label="${esc(`${C[id].n}, ${meta(id)}, ${o.count} left. ${C[id].t}`)}"><span class="art">${Art.card(id)}</span><span class="nm"><b>${id === 'weed' ? '' : C[id].n}</b><span>${id === 'weed' ? '' : value(id)}<small>×${o.count}</small></span></span><span class="cost">${C[id].c}</span></button>`; }
+  function slab(id, o) { return `<button class="slab ${C[id].k} ${o.cls.join(' ')}" ${o.attr} aria-label="${esc(`${C[id].n}, ${meta(id)}, ${o.count} left. ${C[id].t}`)}"><span class="art">${Art.card(id)}</span><span class="nm"><b>${id === 'weed' ? '' : C[id].n}</b><span>${id === 'weed' ? '' : value(id)}<small>×${o.count}</small></span></span><span class="cost">${C[id].c}</span>${kb(o)}</button>`; }
   const dot = (i, name) => `<span class="dot" style="background:${COLORS[i % 6]}">${esc((name || '?').trim()[0] || '?').toUpperCase()}</span>`;
   let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 2600); }
   function sheet(html) { const e = $('#sheet'); if (!html) { e.hidden = true; e.innerHTML = ''; return; } e.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`; e.hidden = false; const b = e.querySelector('button,input'); b && b.focus({ preventScroll: true }); }
@@ -164,10 +165,10 @@
       <div class="top"><button class="icb" data-a="menu" aria-label="Menu">${I('menu')}</button><button class="tide" data-a="tide">${I(td)}<span>${E.TIDE_NAME[td]}<small>Round ${s.round}${s.last ? ', the last' : `<span class="nx">, then ${E.TIDE_NAME[E.nextTide(s)].split(' ')[0].toLowerCase()}</span>`}</small></span></button>
         ${hasSet('storm') ? `<button class="tide storm" data-a="storminfo" aria-label="Storm at ${s.storm} of ${E.STORM}">${I('storm')}<span>${s.storm}/${E.STORM}<small>Storm</small></span></button>` : ''}<div class="mates">${s.pl.map((p, i) => i === v && G.mode === 'local' && humans(s) > 1 && s.pl.length > 3 ? '' : `<span class="mate${i === s.turn ? ' on' : ''}">${dot(i, p.name)}<span>${i === v ? 'You' : esc(p.name)}<small>${E.owned(p).length} cards${p.light ? ` · ${p.light} Light` : ''}${hasSet('town') ? ` · ${p.fav} fav.` : ''}</small></span></span>`).join('')}</div></div>
       <button class="feed" data-a="log">${feed()}</button>
-      <div class="supply"><section class="shelf money" aria-label="Money"><h3>Money</h3><div></div></section><section class="shelf points" aria-label="Points"><h3>Points</h3><div></div></section><section class="market" aria-label="Market"></section></div>
+      <div class="supply"><section class="shelf money" aria-label="Money"><h3>Money<kbd class="hint">Ctrl</kbd></h3><div></div></section><section class="shelf points" aria-label="Points"><h3>Points<kbd class="hint">Shift</kbd></h3><div></div></section><section class="market" aria-label="Market"></section></div>
       <div class="played" style="min-height:${Math.round(Math.max(34, Math.min(64, L.H * .05)) * .7 + 6)}px"><span class="steps"><i class="${crewStep ? 'on' : ''}">1 Crew</i><i class="${crewStep ? '' : 'on'}">2 Market</i></span>${active.play.slice(-24).map(id => card(id, { w: Math.round(Math.max(34, Math.min(64, L.H * .05))), attr: `data-a="info" data-id="${id}"` })).join('')}</div>
       <div class="bar">${act}</div><div class="hand"></div>
-      <aside class="side"><h3>Ship’s log</h3>${logLines(40)}</aside></div>`;
+      <aside class="side"><p class="keys">Hold <kbd>Ctrl</kbd> for money, <kbd>Shift</kbd> for points or <kbd>Alt</kbd> for the market. Then press a number to buy.</p><h3>Ship’s log</h3>${logLines(40)}</aside></div>`;
     const M = app.querySelector('.market'), Hn = app.querySelector('.hand');
     const box = e => { const c = getComputedStyle(e); return [e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), e.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)]; };
     // hand first: its height decides how much room the market gets
@@ -178,13 +179,15 @@
       Hn.innerHTML = handCards.map(([id, cls, attr]) => card(id, { w: hw, tall: 1, live: 1, cls, attr })).join('');
     }
     const key = s.turns + ':' + hand.length; if (lastHand && +lastHand.split(':')[1] < hand.length || lastHand.split(':')[0] !== String(s.turns)) { const from = lastHand.split(':')[0] === String(s.turns) ? +lastHand.split(':')[1] : 0; [...Hn.children].forEach((e, i) => { if (i >= from) { e.classList.add('new'); e.style.animationDelay = (i - from) * 45 + 'ms'; } }); } lastHand = key;
+    const KEYS = {}; G.keys = { money: MONEY, points: POINTS.filter(id => id !== 'weed'), market: crewIds };
+    for (const ids of Object.values(G.keys)) ids.forEach((id, i) => { KEYS[id] = (i + 1) % 10; });
     const state = id => {
       const cls = [], n = s.pile[id]; if (!n) cls.push('out');
       if (sel && sel.z === 'market' && sel.id === id) cls.push('sel');
       else if (a) { if (a.type === 'market' && a.ids.includes(id)) cls.push('can'); else cls.push('dim'); }
       else if (mine && id !== 'weed' && buyable(s, id)) { if (C[id].c > 0) cls.push('can'); } else cls.push('dim');
       if (G.pop === id) cls.push('pop');
-      return { cls, count: n, attr: `data-a="market" data-id="${id}"` };
+      return { cls, count: n, attr: `data-a="market" data-id="${id}"`, key: KEYS[id] };
     };
     const tile = (id, w) => card(id, { w, live: 1, ...state(id) }).replace('style="', `style="height:${Math.floor(w * TILE)}px;`);
     // money and points get shelves of their own, away from the ten market piles
@@ -201,6 +204,7 @@
       else if (L.mode === 'short') { pk.style.right = '47%'; pk.style.bottom = '.5rem'; }
       else { pk.style.bottom = g.bottom - bar.top + 6 + 'px'; if (L.mode === 'wide') pk.style.right = app.querySelector('.side').offsetWidth + 10 + 'px'; }
     }
+    paintMark();
     if (mine && lastTurnSeen !== s.turns) { lastTurnSeen = s.turns; if (G.mode === 'online' || humans(s) === 1) { app.firstElementChild.insertAdjacentHTML('beforeend', '<div class="turn"><b>Your turn</b></div>'); try { G.mode === 'online' && navigator.vibrate && navigator.vibrate(60); } catch (e) { } } }
   }
   function peek(a, mine) {
@@ -321,6 +325,7 @@
     <h3>The tide</h3><p>It moves every round: low, rising, high, then low again. Many cards do more at one tide. A red dot marks cards that get their bonus now.</p>
     <h3>Words to know</h3><p><b>Sink</b>: remove a card from the game. Sinking weak cards makes your deck better.<br><b>Take</b>: gain a card without paying or using a haul.<br><b>Trouble</b> cards bother every other crew.</p>
     <h3>The expansions</h3><p><b>Below Deck.</b> ${I('hold')} Stow cards in your hold and they join your hand at the start of your next turn.<br><b>Storm Season.</b> ${I('storm')} Everyone shares one storm. Whoever pushes it to ${E.STORM} gets 3 coins, every other crew loses 2 cards from hand (never below 3), and the storm starts again at 0.<br><b>Harbour Favours.</b> ${I('favour')} Collect favours, keep them between turns, and spend them when a card lets you.</p>
+    <h3>Quick buy with a keyboard</h3><p>Hold <kbd>Ctrl</kbd> to mark money, <kbd>Shift</kbd> to mark points or <kbd>Alt</kbd> to mark the market. Each pile shows a number. Press it, or click the pile, to buy the card straight away. 0 is the tenth pile. Any money you need is played for you, and Undo takes it back.</p>
     <h3>The end</h3><p>When the Great Towers run out, or any 3 piles do (4 with 5 or 6 players), the round is finished so everyone gets the same number of turns. Most Light wins.</p>
     <h3>Money</h3>${gallery(E.BASE.slice(0, 3))}<h3>Points</h3>${gallery(E.BASE.slice(3))}
     ${Object.keys(E.SETS).map(x => `<h3>${E.SETS[x].n}</h3>${gallery((x === 'base' ? ['deckhand'] : []).concat(E.sortMarket(E.CREW.filter(id => E.setOf(id) === x))))}`).join('')}`);
@@ -375,6 +380,7 @@
       if (!touch && myTurn()) toast(C[d.id].k === 'crew' ? noCrew(G.s) : 'This card can’t be played. It counts at the end.'); render();
     },
     market: d => {
+      if (mark) return quick(d.id);
       const a = myTurn() && G.s.ask;
       if (!touch) { if (a) { if (a.type === 'market' && a.ids.includes(d.id)) move({ a: 'answer', v: d.id }); } else if (myTurn()) buyable(G.s, d.id) ? buy(d.id) : toast(whyNot(G.s, d.id)); return; }
       sel = sel && sel.z === 'market' && sel.id === d.id ? null : { z: 'market', id: d.id }; render();
@@ -392,8 +398,27 @@
   addEventListener('submit', e => { e.preventDefault(); on.join(); });
   addEventListener('input', e => { const i = e.target.dataset.seat; if (i) { S.seats[i].name = e.target.value; save('setup', S); } if (e.target.id === 'code') e.target.value = Net.clean(e.target.value); });
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#sheet').hidden) sheet(); else if (sel) { sel = null; render(); } $('#tip').hidden = true; } });
+  // Hold Ctrl, Shift or Alt to mark a part of the table, then press a number to buy from it.
+  let mark = null;
+  function paintMark() { const g = app.querySelector('.game'); if (!g) return; for (const m of ['money', 'points', 'market']) g.classList.toggle('mark-' + m, mark === m); g.classList.toggle('marking', !!mark); }
+  // Right Alt reports itself as Ctrl plus Alt on many European keyboards, so Alt is checked first
+  function setMark(e) { const m = !e || view !== 'game' || !$('#sheet').hidden ? null : e.altKey || (e.getModifierState && e.getModifierState('AltGraph')) ? 'market' : e.shiftKey ? 'points' : e.ctrlKey ? 'money' : null; if (m !== mark) { mark = m; if (m) $('#tip').hidden = true; paintMark(); } }
+  function quick(id) {
+    if (!myTurn()) return toast('You can buy when it’s your turn.');
+    const a = G.s.ask; if (!a) return buy(id);
+    if (a.type === 'market' && a.ids.includes(id)) return move({ a: 'answer', v: id });
+    toast(a.type === 'market' ? 'You can’t take that card now.' : 'Finish the choice in front of you first.');
+  }
+  addEventListener('keydown', e => {
+    setMark(e); if (e.key === 'Alt' && view === 'game') e.preventDefault();   // keeps the browser menu from taking over
+    const n = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || ''); if (!mark || !n) return;
+    e.preventDefault(); if (e.repeat) return;
+    const id = G.keys[mark][(+n[1] + 9) % 10]; if (id) quick(id);
+  });
+  addEventListener('keyup', e => { setMark(e); if (e.key === 'Alt' && view === 'game') e.preventDefault(); });
+  addEventListener('blur', () => setMark(null));
   function tip(b) {
-    const T = $('#tip'); if (!b || touch) { T.hidden = true; return; } const id = b.dataset.id; if (!C[id]) return;
+    const T = $('#tip'); if (!b || touch || mark) { T.hidden = true; return; } const id = b.dataset.id; if (!C[id]) return;
     T.innerHTML = `<h3>${C[id].n}</h3><div class="meta">${meta(id)}</div>${textOf(id)}`; T.hidden = false;
     const r = b.getBoundingClientRect(), t = T.getBoundingClientRect(); let x = r.left + r.width / 2 - t.width / 2, y = r.top - t.height - 10; if (y < 6) y = r.bottom + 10; if (y + t.height > innerHeight - 6) { y = Math.max(6, innerHeight - t.height - 6); x = r.right + 10 + t.width > innerWidth ? r.left - t.width - 10 : r.right + 10; }
     T.style.left = Math.max(6, Math.min(innerWidth - t.width - 6, x)) + 'px'; T.style.top = y + 'px';
