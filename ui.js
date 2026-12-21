@@ -4,9 +4,13 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const load = (k, d = null) => { try { const v = JSON.parse(localStorage.getItem('sl.' + k)); return v === null ? d : v; } catch (e) { return d; } };
   const save = (k, v) => { try { v === null ? localStorage.removeItem('sl.' + k) : localStorage.setItem('sl.' + k, JSON.stringify(v)); } catch (e) { } };
-  const COLORS = ['#f2553d', '#16808a', '#8a3d6b', '#b9770e', '#3f7a3a', '#4a5fa8'];
-  const BOTS = ['Captain Brine', 'Old Marit', 'Salty Finn', 'Dame Pearl', 'Tar Jakob'];
+  const COLORS = ['#c2313f', '#1f827d', '#6b47a6', '#a8660c', '#437a3f', '#3d5fa8'];
+  const BOTS = ['Lady Saffron', 'Governor Plum', 'Duke Barley', 'Madame Quill', 'General Thistle'];
   document.title = GAME_NAME;
+  // Cards changed in the editor, by id. A running game carries its own copy, and an online table uses the host's.
+  let edits = {}; { const raw = load('cards', {}); for (const id of Object.keys(raw && typeof raw === 'object' ? raw : {})) { const d = E.isId(id) && E.cleanCard(id, raw[id]); if (d) edits[id] = d; } }
+  const myDefs = () => Object.keys(edits).length ? JSON.stringify(edits) : '';
+  const inForce = () => E.use(G && G.s && ['game', 'cover', 'end'].includes(view) ? G.s.defs : table && table.g && view === 'lobby' ? table.g.defs : myDefs());
 
   let G = null;          // the running game: { mode:'local'|'online', s, ... }
   let view = 'home';     // home | setup | online | lobby | cover | game | end
@@ -14,36 +18,35 @@
   let picks = [];        // chosen indexes for the current decision
   let hist = [];         // earlier states of this turn that revealed nothing new
   let endArmed = false, touch = matchMedia('(hover: none)').matches, lastHand = '', lastTurnSeen = -1, table = null;
+  inForce();
 
   // ---- small pieces ----------------------------------------------------------
-  const I = Art.icon;
+  const I = Art.icon, picture = id => Art.card(C[id].art || id);
   function chips(id) {
     const c = C[id], out = [];
-    if (c.k !== 'crew') { return `<span class="kd">${KIND[c.k]}</span>`; }
-    if (c.coin) out.push([I('coin'), c.lowcoin && G && G.s.t && E.tide(G.s) === 'low' ? c.lowcoin : c.coin]);
-    if (c.light) out.push([I('light'), c.light]); if (c.per) out.push([I('light'), '1 per ' + c.per]);
-    for (const [op, n] of c.do || []) { const m = { cards: 'card', orders: 'order', coins: 'coin', hauls: 'haul', favour: 'favour', storm: 'storm' }[op]; if (m) out.push([I(m), '+' + n]); }
+    if (c.k !== 'decree') { return `<span class="kd">${KIND[c.k]}</span>`; }
+    for (const [op, n] of c.do || []) { const m = { cards: 'card', orders: 'order', coins: 'coin', trades: 'trade', renown: 'light', favour: 'favour', heat: 'heat' }[op]; if (m) out.push([I(m), '+' + n]); }
     return out.length ? `<span class="chips">${out.map(([a, b]) => `<i>${a} ${b}</i>`).join('')}</span>` : '';
   }
   // long single words may break on narrow cards
-  const soft = n => n.replace(/(Quarter|Thunder|Smoke|Tangle)(?=[a-z])/, '$1\u00ad');
-  const tideNow = () => G && G.s && G.s.t ? E.tide(G.s) : null;
-  const tideLine = id => { const t = C[id].tide; return t ? `<span class="tdl${tideNow() === t[0] ? ' now' : ''}">${I(t[0])} ${E.TIDE_NAME[t[0]]}: ${t[1]}</span>` : ''; };
-  const textOf = id => C[id].t + tideLine(id);
-  const KIND = { catch: 'Money', beacon: 'Points', crew: 'Crew', weed: 'Weed' };
+  const soft = n => n.replace(/([A-Za-z]{5,6})(?=[a-z]{4})/, '$1\u00ad');
+  const seasonNow = () => G && G.s && G.s.t && view === 'game' ? E.season(G.s) : null;
+  const seasonLine = c => { const t = c.when; return t ? `<span class="tdl${seasonNow() === t[0] ? ' now' : ''}">${I(t[0])} ${E.SEASON_NAME[t[0]]}: ${t[1]}</span>` : ''; };
+  const textOf = id => C[id].t + seasonLine(C[id]);
+  const KIND = { money: 'Money', points: 'Points', decree: 'Decree', tape: 'Junk' };
   // money and points cards carry their value as a large badge on the picture
-  const value = id => { const c = C[id]; if (c.k === 'crew') return ''; const n = c.coin ? (G && G.s && G.s.t ? E.coinOf(G.s, id) : c.coin) : c.per ? '?' : c.light; return `<span class="val">${I(c.coin ? 'coin' : 'light')}${n}</span>`; };
+  const value = id => { const c = C[id]; if (c.k === 'decree') return ''; const m = c.k === 'money', n = m ? (seasonNow() ? E.coinOf(G.s, id) : c.coin) : c.per ? '?' : c.light; return `<span class="val">${I(m ? 'coin' : 'light')}${n}</span>`; };
   const setName = id => C[id].x ? ' · ' + E.SETS[C[id].x].n : '';
   const meta = id => `${KIND[C[id].k]}${C[id].trouble ? ', trouble' : ''} · costs ${C[id].c}${setName(id)}`;
   const kb = o => o.key != null ? `<kbd class="kb" aria-hidden="true">${o.key}</kbd>` : '';   // shown while Ctrl, Shift or Alt is held
   function card(id, o = {}) {
-    const c = C[id], full = o.w >= 150 && o.tall, cls = ['card', c.k, c.trouble ? 'trouble' : '', ...(o.cls || [])];
-    if (o.live && c.tide && c.tide[0] === tideNow()) cls.push('tdon');
+    const c = C[id], full = o.w >= 150 && o.tall, cls = ['card', c.k, 'x-' + (c.x || 'base'), c.trouble ? 'trouble' : '', ...(o.cls || [])];
+    if (o.live && c.when && c.when[0] === seasonNow()) cls.push('tdon');
     const label = `${c.n}, ${meta(id)}${o.count != null ? ', ' + o.count + ' left' : ''}. ${c.t}`;
-    return `<button class="${cls.join(' ')}" style="--w:${o.w || 100}" ${o.attr || ''} aria-label="${esc(label)}"><span class="art">${Art.card(id)}</span>${value(id)}<span class="cost">${c.c}</span>${o.count != null ? `<span class="count">${o.count}</span>` : ''}<span class="bd"><b>${soft(c.n)}</b>${full ? `<span class="tx">${textOf(id)}</span>` : (o.w || 100) >= 84 ? chips(id) : ''}</span>${kb(o)}</button>`;
+    return `<button class="${cls.join(' ')}" style="--w:${o.w || 100}" ${o.attr || ''} aria-label="${esc(label)}"><span class="art">${picture(id)}</span>${value(id)}<span class="cost">${c.c}</span>${o.count != null ? `<span class="count">${o.count}</span>` : ''}<span class="bd"><b>${soft(c.n)}</b>${full ? `<span class="tx">${textOf(id)}</span>` : (o.w || 100) >= 84 ? chips(id) : ''}</span>${kb(o)}</button>`;
   }
   // a wide, low tile for the money and points shelves on small screens
-  function slab(id, o) { return `<button class="slab ${C[id].k} ${o.cls.join(' ')}" ${o.attr} aria-label="${esc(`${C[id].n}, ${meta(id)}, ${o.count} left. ${C[id].t}`)}"><span class="art">${Art.card(id)}</span><span class="nm"><b>${id === 'weed' ? '' : C[id].n}</b><span>${id === 'weed' ? '' : value(id)}<small>×${o.count}</small></span></span><span class="cost">${C[id].c}</span>${kb(o)}</button>`; }
+  function slab(id, o) { return `<button class="slab ${C[id].k} ${o.cls.join(' ')}" ${o.attr} aria-label="${esc(`${C[id].n}, ${meta(id)}, ${o.count} left. ${C[id].t}`)}"><span class="art">${picture(id)}</span><span class="nm"><b>${id === 'tape' ? '' : C[id].n}</b><span>${id === 'tape' ? '' : value(id)}<small>×${o.count}</small></span></span><span class="cost">${C[id].c}</span>${kb(o)}</button>`; }
   const dot = (i, name) => `<span class="dot" style="background:${COLORS[i % 6]}">${esc((name || '?').trim()[0] || '?').toUpperCase()}</span>`;
   let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 2600); }
   function sheet(html) { const e = $('#sheet'); if (!html) { e.hidden = true; e.innerHTML = ''; return; } e.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`; e.hidden = false; const b = e.querySelector('button,input'); b && b.focus({ preventScroll: true }); }
@@ -54,18 +57,19 @@
   const go = v => { view = v; sel = null; picks = []; render(); };
   function home() {
     const loc = load('local'), on = load('online');
-    return `<div class="menu home">${Art.scene()}<div class="in"><h1>${GAME_NAME}</h1><p>Build a crew, work the tides and light more of the coast than your friends.</p>${Net.inClaude() ? "<claude-share></claude-share>" : ""}</div>
+    return `<div class="menu home">${Art.scene()}<div class="in"><h1>${GAME_NAME}</h1><p>Rule your corner of a vast empire. Send decrees, read the seasons and win more renown than your friends.</p>${Net.inClaude() ? "<claude-share></claude-share>" : ""}</div>
       <div class="in acts">${loc && !loc.s.over ? `<button class="btn sun" data-a="resume">Continue your game</button>` : ''}${on ? `<button class="btn sun" data-a="rejoin">Back to table ${esc(on.code)}</button>` : ''}
-      <button class="btn go" data-a="setup">Play on this device</button><button class="btn" data-a="online">Play online with friends</button><button class="btn ghost" style="color:#fff" data-a="help">How to play</button></div></div>`;
+      <button class="btn go" data-a="setup">Play on this device</button><button class="btn" data-a="online">Play online with friends</button><div class="row"><button class="btn" data-a="editor">Card editor</button><button class="btn" data-a="help">How to play</button></div></div></div>`;
   }
-  if ((load('local') || { s: {} }).s.ver !== 2) { save('local', null); save('active', null); }
+  if ((load('local') || { s: {} }).s.ver !== 3) { save('local', null); save('active', null); }
   let S = load('setup') || { seats: [{ name: '', bot: false }, { name: '', bot: false }], market: E.PRESETS[0].m, preset: 0, sets: ['base'] };
   if (!Array.isArray(S.sets)) S.sets = ['base'];
   S.market = (S.market || []).filter(id => E.CREW.includes(id)); if (S.market.length !== 10) { S.market = E.PRESETS[0].m; S.preset = 0; }
-  const botName = seats => BOTS.find(n => !seats.some(x => x.name === n)) || 'Crew';
+  const botName = seats => BOTS.find(n => !seats.some(x => x.name === n)) || 'Computer';
+  const setsHere = () => Object.entries(E.SETS).filter(([k]) => E.CREW.some(id => E.setOf(id) === k));
   function marketPicker(m, preset, sets, can = true) {
     sets = Array.isArray(sets) ? sets : ['base'];
-    return `${can ? `<h3>Sets to play with</h3><div class="sets">${Object.entries(E.SETS).map(([k, x]) => `<button class="set${sets.includes(k) ? ' on' : ''}" data-a="set" data-id="${k}" aria-pressed="${sets.includes(k)}"><b>${x.n}</b><small>${x.d}</small></button>`).join('')}</div>` : ''}
+    return `${can ? `<h3>Sets to play with</h3><div class="sets">${setsHere().map(([k, x]) => `<button class="set s-${k}${sets.includes(k) ? ' on' : ''}" data-a="set" data-id="${k}" aria-pressed="${sets.includes(k)}"><span class="sp">${Art.card(Art.setPic[k])}</span><span><b>${x.n}</b><small>${x.d}</small></span></button>`).join('')}</div>` : ''}
       <h3>Market cards</h3>${can ? `<div class="pills"><button class="pill${preset === -1 ? ' on' : ''}" data-a="mix">Deal a new mix</button></div><p class="note">Ten cards from the sets you chose. Tap one to read or swap it. Or pick a ready-made market:</p><div class="pills">${E.PRESETS.map((p, i) => `<button class="pill${preset === i ? ' on' : ''}" data-a="preset" data-i="${i}">${p.n}</button>`).join('')}</div>${preset >= 0 ? `<p class="note">${E.PRESETS[preset].d}.</p>` : ''}` : ''}
       <div class="mix">${m.map(id => card(id, { w: mixW(), attr: `data-a="mixcard" data-id="${id}"` })).join('')}</div>`;
   }
@@ -75,7 +79,7 @@
     return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><div class="head"><h2>Who’s playing?</h2><button class="icb" data-a="home" aria-label="Back">${I('x')}</button></div>
       <p class="note">People take turns on this device. Hands stay covered while you pass it on.</p>
       ${S.seats.map((p, i) => `<div class="seat">${dot(i, p.bot ? p.name : p.name || String(i + 1))}${p.bot ? `<span style="flex:1;font-weight:600">${esc(p.name)} <span class="note">(computer)</span></span>` : `<input id="seat${i}" data-seat="${i}" maxlength="14" placeholder="Player ${i + 1}" value="${esc(p.name)}" aria-label="Name of player ${i + 1}" autocomplete="off">`}<button class="icb" data-a="unseat" data-i="${i}" aria-label="Remove" ${S.seats.length < 3 && !p.bot ? 'disabled style="opacity:.25"' : ''}>${I('x')}</button></div>`).join('')}
-      <div class="pills">${S.seats.length < 6 ? `<button class="pill" data-a="addp">Add a person</button><button class="pill" data-a="addb">Add a computer crew</button>` : ''}</div>
+      <div class="pills">${S.seats.length < 6 ? `<button class="pill" data-a="addp">Add a person</button><button class="pill" data-a="addb">Add a computer player</button>` : ''}</div>
       ${marketPicker(S.market, S.preset, S.sets)}
       <div class="foot"><button class="btn go" data-a="start">Start the game</button></div></div></div></div>`;
   }
@@ -98,9 +102,10 @@
       <h3>At the table</h3>${g ? '' : `<p>${table.up ? 'Looking for the table…' : 'Connecting…'}</p><p class="note">If this takes long, check the code and that the person who made the table has it open.</p>`}
       ${ps.map((p, i) => `<div class="seat">${dot(i, p.name)}<b>${esc(p.name)}</b>${p.id === me().id ? '<span class="note">you</span>' : ''}</div>`).join('')}
       ${g ? Array.from({ length: Math.min(g.bots, 6 - ps.length) }, (_, i) => `<div class="seat">${dot(ps.length + i, BOTS[i])}<span style="flex:1">${BOTS[i]} <span class="note">(computer)</span></span></div>`).join('') : ''}
-      ${host ? `<div class="pills"><button class="pill" data-a="bots" data-n="1" ${n >= 6 ? 'disabled' : ''}>Add a computer crew</button>${g.bots ? '<button class="pill" data-a="bots" data-n="-1">Remove one</button>' : ''}</div>` : ''}
+      ${host ? `<div class="pills"><button class="pill" data-a="bots" data-n="1" ${n >= 6 ? 'disabled' : ''}>Add a computer player</button>${g.bots ? '<button class="pill" data-a="bots" data-n="-1">Remove one</button>' : ''}</div>` : ''}
       ${g ? marketPicker(g.market, g.preset, g.sets, host) : ''}
-      <div class="foot">${host ? `<button class="btn go" data-a="ostart" ${n < 2 ? 'disabled' : ''}>${n < 2 ? 'Waiting for a friend' : `Start with ${n} crews`}</button>` : g ? '<p><b>Waiting for the host to start.</b></p>' : ''}</div></div></div></div>`;
+      ${g && g.defs ? `<p class="note">This table plays with the host’s own cards from the card editor.</p>` : ''}
+      <div class="foot">${host ? `<button class="btn go" data-a="ostart" ${n < 2 ? 'disabled' : ''}>${n < 2 ? 'Waiting for a friend' : `Start with ${n} houses`}</button>` : g ? '<p><b>Waiting for the host to start.</b></p>' : ''}</div></div></div></div>`;
   }
 
   // ---- game screen -------------------------------------------------------------
@@ -108,7 +113,7 @@
   const viewer = () => { const s = G.s; if (G.mode === 'online') return s.pl.findIndex(p => p.id === G.seat); return humans(s) === 1 ? s.pl.findIndex(p => !p.bot) : s.turn; };
   const myTurn = () => !G.s.over && viewer() === G.s.turn && !G.s.pl[G.s.turn].bot;
   const reach = s => s.t.coins + E.handCoins(s);
-  const buyable = (s, id) => !s.ask && s.t.hauls > 0 && s.pile[id] > 0 && reach(s) >= C[id].c;
+  const buyable = (s, id) => !s.ask && s.t.trades > 0 && s.pile[id] > 0 && reach(s) >= C[id].c;
   function logLines(n = 60) {
     const s = G.s; let rd = 0, out = [];
     for (const l of s.log) { if (l.r !== rd) { rd = l.r; out.push(`<div class="line rd">Round ${rd}</div>`); } out.push(`<div class="line"><b style="color:${COLORS[l.p % 6]}">${esc(s.pl[l.p].name)}</b> ${esc(l.t)}</div>`); }
@@ -116,14 +121,14 @@
   }
   function recap(v) {   // what the others did since this player's last turn
     const s = G.s, from = s.turns - s.pl.length, by = {};
-    for (const l of s.log) if (l.n > from && (l.n < s.turns || l.p !== s.turn) && (l.p !== v || /^(loses|takes a Tangle|is safe)/.test(l.t))) (by[l.p] = by[l.p] || []).push(l.t);
+    for (const l of s.log) if (l.n > from && (l.n < s.turns || l.p !== s.turn) && (l.p !== v || /^(loses|takes a Red Tape|is safe)/.test(l.t))) (by[l.p] = by[l.p] || []).push(l.t);
     return Object.entries(by).map(([p, t]) => [+p, t]);
   }
   function feed() {
     const s = G.s, v = viewer();
     if (!myTurn()) { const l = s.log.filter(x => x.n === s.turns).slice(-2); return l.length ? l.map(x => `${esc(s.pl[x.p].name)} ${esc(x.t)}`).join(' · ') : `${esc(s.pl[s.turn].name)} is thinking`; }
     const own = s.log.filter(x => x.n === s.turns).slice(-2); if (own.length) return own.map(x => `${x.p === v ? 'You' : esc(s.pl[x.p].name)}: ${esc(x.t)}`).join(' · ');
-    const r = recap(v).map(([p, t]) => `${p === v ? 'You' : esc(s.pl[p].name)}: ${esc(t.filter(x => /buys|loses|takes|Light|storm/.test(x)).join(', ') || t[t.length - 1])}`); return r.join(' · ') || 'Your turn. Play crew cards, then go to market.';
+    const r = recap(v).map(([p, t]) => `${p === v ? 'You' : esc(s.pl[p].name)}: ${esc(t.filter(x => /buys|loses|takes|Renown|mountain/.test(x)).join(', ') || t[t.length - 1])}`); return r.join(' · ') || 'Your turn. Play decrees, then go to market.';
   }
   function layout() {
     const W = app.clientWidth - (parseFloat(getComputedStyle(app).paddingLeft) + parseFloat(getComputedStyle(app).paddingRight)), H = app.clientHeight - (parseFloat(getComputedStyle(app).paddingTop) + parseFloat(getComputedStyle(app).paddingBottom)), r = rem();
@@ -140,9 +145,9 @@
   const TILE = 1.16;
   function game() {
     const s = G.s, v = viewer(), mine = myTurn(), L = layout(), hand = v >= 0 ? s.pl[v].hand : [], a = mine ? s.ask : null, t = s.t;
-    const crewIds = s.order.slice(7), MONEY = ['sprat', 'mackerel', 'kingcrab'], POINTS = ['buoy', 'lamp', 'tower', 'weed'];
-    const hasSet = x => crewIds.some(id => C[id].x === x), crewStep = t.phase === 'crew';
-    const active = s.pl[s.turn], td = E.tide(s);
+    const crewIds = s.order.slice(7), MONEY = E.BASE.slice(0, 3), POINTS = E.BASE.slice(3);
+    const hasSet = x => s.order.concat('farmhand').some(id => E.touches(C[id], x)), crewStep = t.phase === 'decree';
+    const active = s.pl[s.turn], td = E.season(s);
     const handH = L.mode === 'short' ? 0 : L.mode === 'wide' ? Math.min(L.H * .27, 26 * L.r) : Math.min(L.H * .25, L.W * .5, 22 * L.r);
     const hw = Math.round(Math.max(L.H < 26 * L.r ? 58 : 76, (handH - 20) / 1.36));
     let act;
@@ -151,24 +156,24 @@
       act = `<div class="ask">${esc(a.text)}</div>${a.type === 'hand' ? `<button class="btn go" data-a="confirm" ${ok ? '' : 'disabled'}>${n ? `${a.verb}${a.max > 1 ? ' ' + n : ''}` : a.min ? 'Choose' : a.then === 'cycle' ? 'Discard none' : 'Skip'}</button>` : ''}${hist.length ? `<button class="icb" data-a="undo" aria-label="Undo">${I('undo')}</button>` : ''}`;
     } else {
       const hc = mine ? E.handCoins(s) : 0;
-      act = `<div class="res" title="Orders, hauls and coins"><span class="${t.orders ? '' : 'zero'}">${I('order')} ${t.orders}<small> ${t.orders === 1 ? 'order' : 'orders'}</small></span><span class="${t.hauls ? '' : 'zero'}">${I('haul')} ${t.hauls}<small> ${t.hauls === 1 ? 'haul' : 'hauls'}</small></span><span class="${t.coins ? '' : 'zero'}">${I('coin')} ${t.coins}</span>${hasSet('town') ? `<span class="${active.fav ? '' : 'zero'}" title="Favours">${I('favour')} ${active.fav}</span>` : ''}${v >= 0 && s.pl[v].hold.length ? `<span title="Your hold">${I('hold')} ${s.pl[v].hold.length}</span>` : ''}</div>`
-        + (mine ? `${hist.length ? `<button class="icb" data-a="undo" aria-label="Undo">${I('undo')}</button>` : ''}${crewStep ? `<button class="btn go" data-a="tomarket">To market${hc ? ` <span class="plus">${I('coin')} +${hc}</span>` : ''}</button>` : `${hc ? `<button class="btn sun" data-a="catch" aria-label="Play all money for ${hc} coins">${I('coin')} +${hc}</button>` : ''}<button class="btn go" data-a="end">${endArmed ? 'End without buying' : 'End turn'}</button>`}`
+      act = `<div class="res" title="Orders, trades and coins"><span class="${t.orders ? '' : 'zero'}">${I('order')} ${t.orders}<small> ${t.orders === 1 ? 'order' : 'orders'}</small></span><span class="${t.trades ? '' : 'zero'}">${I('trade')} ${t.trades}<small> ${t.trades === 1 ? 'trade' : 'trades'}</small></span><span class="${t.coins ? '' : 'zero'}">${I('coin')} ${t.coins}</span>${hasSet('court') ? `<span class="${active.fav ? '' : 'zero'}" title="Favours">${I('favour')} ${active.fav}</span>` : ''}${v >= 0 && s.pl[v].hold.length ? `<span title="Your caravan">${I('hold')} ${s.pl[v].hold.length}</span>` : ''}</div>`
+        + (mine ? `${hist.length ? `<button class="icb" data-a="undo" aria-label="Undo">${I('undo')}</button>` : ''}${crewStep ? `<button class="btn go" data-a="tomarket">To market${hc ? ` <span class="plus">${I('coin')} +${hc}</span>` : ''}</button>` : `${hc ? `<button class="btn sun" data-a="money" aria-label="Play all money for ${hc} coins">${I('coin')} +${hc}</button>` : ''}<button class="btn go" data-a="end">${endArmed ? 'End without buying' : 'End turn'}</button>`}`
           : `<div style="font-weight:600;line-height:1.15;text-align:right">${v < 0 ? 'Watching ' : 'Waiting for '}${esc(active.name)}</div>`);
     }
-    const RANK = { crew: 0, catch: 1, beacon: 2, weed: 3 };
+    const RANK = { decree: 0, money: 1, points: 2, tape: 3 };
     const handCards = hand.map((id, i) => [id, i]).sort((x, y) => RANK[C[x[0]].k] - RANK[C[y[0]].k] || C[y[0]].c - C[x[0]].c || x[1] - y[1]).map(([id, i], k, arr) => {
       const cls = []; if (k && RANK[C[arr[k - 1][0]].k] !== RANK[C[id].k]) cls.push('grp'); if (a) { if (a.type === 'hand') { const can = !a.only || a.only.includes(i); if (picks.includes(i)) cls.push('sel'); else if (can) cls.push('can'); else cls.push('dim'); } }
-      else if (mine) { if (sel && sel.z === 'hand' && sel.i === i) cls.push('sel'); else if (E.canPlay(s, i) && C[id].k === 'crew') cls.push('can'); else if (C[id].k === 'crew' || C[id].k === 'weed') cls.push('dim'); }
+      else if (mine) { if (sel && sel.z === 'hand' && sel.i === i) cls.push('sel'); else if (E.canPlay(s, i) && C[id].k === 'decree') cls.push('can'); else if (C[id].k === 'decree' || C[id].k === 'tape') cls.push('dim'); }
       return [id, cls, `data-a="hand" data-i="${i}" data-id="${id}"`];
     });
-    app.innerHTML = `<div class="game ${L.mode}${L.mode === 'wide' || L.W > 34 * L.r && L.mode !== 'short' ? '' : ' slim'}${L.H < 26 * L.r ? ' low' : ''}${L.mode === 'portrait' && L.H < 34 * L.r ? ' roll' : ''}"><div class="water ${td}"></div>
-      <div class="top"><button class="icb" data-a="menu" aria-label="Menu">${I('menu')}</button><button class="tide" data-a="tide">${I(td)}<span>${E.TIDE_NAME[td]}<small>Round ${s.round}${s.last ? ', the last' : `<span class="nx">, then ${E.TIDE_NAME[E.nextTide(s)].split(' ')[0].toLowerCase()}</span>`}</small></span></button>
-        ${hasSet('storm') ? `<button class="tide storm" data-a="storminfo" aria-label="Storm at ${s.storm} of ${E.STORM}">${I('storm')}<span>${s.storm}/${E.STORM}<small>Storm</small></span></button>` : ''}<div class="mates">${s.pl.map((p, i) => i === v && G.mode === 'local' && humans(s) > 1 && s.pl.length > 3 ? '' : `<span class="mate${i === s.turn ? ' on' : ''}">${dot(i, p.name)}<span>${i === v ? 'You' : esc(p.name)}<small>${E.owned(p).length} cards${p.light ? ` · ${p.light} Light` : ''}${hasSet('town') ? ` · ${p.fav} fav.` : ''}</small></span></span>`).join('')}</div></div>
+    app.innerHTML = `<div class="game ${L.mode}${L.mode === 'wide' || L.W > 34 * L.r && L.mode !== 'short' ? '' : ' slim'}${L.H < 26 * L.r ? ' low' : ''}${L.mode === 'portrait' && L.H < 34 * L.r ? ' roll' : ''}"><div class="land ${td}"></div>
+      <div class="top"><button class="icb" data-a="menu" aria-label="Menu">${I('menu')}</button><button class="tide" data-a="season">${I(td)}<span>${E.SEASON_NAME[td]}<small>Round ${s.round}${s.last ? ', the last' : `<span class="nx">, then ${E.SEASON_NAME[E.nextSeason(s)].toLowerCase()}</span>`}</small></span></button>
+        ${hasSet('fire') ? `<button class="tide heat" data-a="heatinfo" aria-label="Heat at ${s.heat} of ${E.ERUPT}">${I('heat')}<span>${s.heat}/${E.ERUPT}<small>Heat</small></span></button>` : ''}<div class="mates">${s.pl.map((p, i) => i === v && G.mode === 'local' && humans(s) > 1 && s.pl.length > 3 ? '' : `<span class="mate${i === s.turn ? ' on' : ''}">${dot(i, p.name)}<span>${i === v ? 'You' : esc(p.name)}<small>${E.owned(p).length} cards${p.light ? ` · ${p.light} Renown` : ''}${hasSet('court') ? ` · ${p.fav} fav.` : ''}</small></span></span>`).join('')}</div></div>
       <button class="feed" data-a="log">${feed()}</button>
       <div class="supply"><section class="shelf money" aria-label="Money"><h3>Money<kbd class="hint">Ctrl</kbd></h3><div></div></section><section class="shelf points" aria-label="Points"><h3>Points<kbd class="hint">Shift</kbd></h3><div></div></section><section class="market" aria-label="Market"></section></div>
-      <div class="played" style="min-height:${Math.round(Math.max(34, Math.min(64, L.H * .05)) * .7 + 6)}px"><span class="steps"><i class="${crewStep ? 'on' : ''}">1 Crew</i><i class="${crewStep ? '' : 'on'}">2 Market</i></span>${active.play.slice(-24).map(id => card(id, { w: Math.round(Math.max(34, Math.min(64, L.H * .05))), attr: `data-a="info" data-id="${id}"` })).join('')}</div>
+      <div class="played" style="min-height:${Math.round(Math.max(34, Math.min(64, L.H * .05)) * .7 + 6)}px"><span class="steps"><i class="${crewStep ? 'on' : ''}">1 Decrees</i><i class="${crewStep ? '' : 'on'}">2 Market</i></span>${active.play.slice(-24).map(id => card(id, { w: Math.round(Math.max(34, Math.min(64, L.H * .05))), attr: `data-a="info" data-id="${id}"` })).join('')}</div>
       <div class="bar">${act}</div><div class="hand"></div>
-      <aside class="side"><p class="keys">Hold <kbd>Ctrl</kbd> for money, <kbd>Shift</kbd> for points or <kbd>Alt</kbd> for the market. Then press a number to buy.</p><h3>Ship’s log</h3>${logLines(40)}</aside></div>`;
+      <aside class="side"><p class="keys">Hold <kbd>Ctrl</kbd> for money, <kbd>Shift</kbd> for points or <kbd>Alt</kbd> for the market. Then press a number to buy.</p><h3>Chronicle</h3>${logLines(40)}</aside></div>`;
     const M = app.querySelector('.market'), Hn = app.querySelector('.hand');
     const box = e => { const c = getComputedStyle(e); return [e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), e.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)]; };
     // hand first: its height decides how much room the market gets
@@ -179,13 +184,13 @@
       Hn.innerHTML = handCards.map(([id, cls, attr]) => card(id, { w: hw, tall: 1, live: 1, cls, attr })).join('');
     }
     const key = s.turns + ':' + hand.length; if (lastHand && +lastHand.split(':')[1] < hand.length || lastHand.split(':')[0] !== String(s.turns)) { const from = lastHand.split(':')[0] === String(s.turns) ? +lastHand.split(':')[1] : 0; [...Hn.children].forEach((e, i) => { if (i >= from) { e.classList.add('new'); e.style.animationDelay = (i - from) * 45 + 'ms'; } }); } lastHand = key;
-    const KEYS = {}; G.keys = { money: MONEY, points: POINTS.filter(id => id !== 'weed'), market: crewIds };
+    const KEYS = {}; G.keys = { money: MONEY, points: POINTS.filter(id => id !== 'tape'), market: crewIds };
     for (const ids of Object.values(G.keys)) ids.forEach((id, i) => { KEYS[id] = (i + 1) % 10; });
     const state = id => {
       const cls = [], n = s.pile[id]; if (!n) cls.push('out');
       if (sel && sel.z === 'market' && sel.id === id) cls.push('sel');
       else if (a) { if (a.type === 'market' && a.ids.includes(id)) cls.push('can'); else cls.push('dim'); }
-      else if (mine && id !== 'weed' && buyable(s, id)) { if (C[id].c > 0) cls.push('can'); } else cls.push('dim');
+      else if (mine && id !== 'tape' && buyable(s, id)) { if (C[id].c > 0) cls.push('can'); } else cls.push('dim');
       if (G.pop === id) cls.push('pop');
       return { cls, count: n, attr: `data-a="market" data-id="${id}"`, key: KEYS[id] };
     };
@@ -214,13 +219,13 @@
     if (!sel) return '';
     const id = sel.z === 'hand' ? s.pl[viewer()].hand[sel.i] : sel.id; if (!id) return '';
     let b = '', why = '';
-    if (sel.z === 'hand') { if (mine && !a && E.canPlay(s, sel.i)) b = `<button class="btn go" data-a="play">Play</button>`; else if (mine && !a) why = C[id].k === 'crew' ? noCrew(s) : 'This card can’t be played. It counts at the end.'; }
+    if (sel.z === 'hand') { if (mine && !a && E.canPlay(s, sel.i)) b = `<button class="btn go" data-a="play">Play</button>`; else if (mine && !a) why = C[id].k === 'decree' ? noCrew(s) : 'This card can’t be played. It counts at the end.'; }
     else if (mine && a) { if (a.type === 'market' && a.ids.includes(id)) b = `<button class="btn go" data-a="taken">Take it</button>`; }
     else if (mine) { if (buyable(s, id)) b = `<button class="btn go" data-a="buy">Buy for ${C[id].c}</button>`; else why = whyNot(s, id); }
-    return `<div id="peek"><div class="mini">${Art.card(id)}</div><div class="txt"><h3>${C[id].n}</h3><div class="meta">${meta(id)}</div>${textOf(id)}${why ? `<div class="note">${why}</div>` : ''}<div class="btns">${b}<button class="btn" data-a="unsel">Close</button></div></div></div>`;
+    return `<div id="peek"><div class="mini">${picture(id)}</div><div class="txt"><h3>${C[id].n}</h3><div class="meta">${meta(id)}</div>${textOf(id)}${why ? `<div class="note">${why}</div>` : ''}<div class="btns">${b}<button class="btn" data-a="unsel">Close</button></div></div></div>`;
   }
-  const noCrew = s => s.t.phase === 'market' ? 'Crew cards are played before you go to market.' : 'No orders left this turn.';
-  const whyNot = (s, id) => !s.pile[id] ? 'None left.' : !s.t.hauls ? 'No hauls left this turn.' : `You need ${C[id].c - reach(s)} more ${C[id].c - reach(s) === 1 ? 'coin' : 'coins'}.`;
+  const noCrew = s => s.t.phase === 'market' ? 'Decrees are played before you go to market.' : 'No orders left this turn.';
+  const whyNot = (s, id) => !s.pile[id] ? 'None left.' : !s.t.trades ? 'No trades left this turn.' : `You need ${C[id].c - reach(s)} more ${C[id].c - reach(s) === 1 ? 'coin' : 'coins'}.`;
   function cover() {
     const s = G.s, p = s.pl[s.turn], r = recap(s.turn);
     return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel" style="max-width:32rem"><p style="margin:0">Pass the device to</p><h2 style="font-size:2.4rem;color:${COLORS[s.turn % 6]}">${esc(p.name)}</h2>
@@ -230,18 +235,19 @@
   function end() {
     const s = G.s, r = s.result, v = G.mode === 'online' || humans(s) === 1 ? viewer() : -1, w = r.filter(x => x.place === 1);
     return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><h2>${w.length > 1 ? 'A shared win' : w[0].i === v ? 'You win!' : esc(s.pl[w[0].i].name) + ' wins!'}</h2>
-      ${r.map(x => { const p = s.pl[x.i], n = {}; E.owned(p).forEach(id => { if (C[id].k === 'beacon' || C[id].k === 'weed') n[id] = (n[id] || 0) + 1; }); return `<div class="score${x.place === 1 ? ' win' : ''}">${dot(x.i, p.name)}<b style="font-size:1.15rem">${esc(p.name)}</b><span class="big">${I('light')} ${x.light}</span><small>${Object.entries(n).map(([id, k]) => `${k} × ${C[id].n}`).concat(p.light ? [`${p.light} from play`] : []).join(', ') || 'No beacons'} · ${x.cards} cards</small></div>`; }).join('')}
+      ${r.map(x => { const p = s.pl[x.i], n = {}; E.owned(p).forEach(id => { if (C[id].k === 'points' || C[id].k === 'tape') n[id] = (n[id] || 0) + 1; }); return `<div class="score${x.place === 1 ? ' win' : ''}">${dot(x.i, p.name)}<b style="font-size:1.15rem">${esc(p.name)}</b><span class="big">${I('light')} ${x.light}</span><small>${Object.entries(n).map(([id, k]) => `${k} × ${C[id].n}`).concat(p.light ? [`${p.light} from play`] : []).join(', ') || 'No points cards'} · ${x.cards} cards</small></div>`; }).join('')}
       <p class="note">Ties go to the smaller deck.</p>
       <div class="foot"><button class="btn go" data-a="again">${G.mode === 'online' ? 'Back to the table for another' : 'Play again'}</button><button class="btn" data-a="quit">Main menu</button></div></div></div></div>`;
   }
 
   function render() {
+    inForce();
     document.documentElement.style.fontSize = Math.max(innerWidth < 330 || innerHeight < 330 ? 14 : 16, 16 * Math.min(innerWidth / 1440, innerHeight / 900)) + 'px';
-    const f = document.activeElement, fk = f && f.dataset && f.dataset.a ? `[data-a="${f.dataset.a}"]${f.dataset.i ? `[data-i="${f.dataset.i}"]` : ''}${f.dataset.id ? `[data-id="${f.dataset.id}"]` : ''}` : f && f.id && f.tagName === 'INPUT' ? '#' + f.id : null, val = f && f.tagName === 'INPUT' ? f.value : null;
+    const f = document.activeElement, fk = f && f.dataset && f.dataset.a ? `[data-a="${f.dataset.a}"]${f.dataset.i ? `[data-i="${f.dataset.i}"]` : ''}${f.dataset.id ? `[data-id="${f.dataset.id}"]` : ''}${f.dataset.p ? `[data-p="${f.dataset.p}"]` : ''}${f.dataset.n ? `[data-n="${f.dataset.n}"]` : ''}` : f && f.id && f.tagName === 'INPUT' ? '#' + f.id : null, val = f && f.tagName === 'INPUT' ? f.value : null;
     const top = app.firstElementChild ? app.firstElementChild.scrollTop : 0, was = app.dataset.v;
-    if (view === 'game') game(); else app.innerHTML = { home, setup, online, lobby, cover, end }[view]();
+    if (view === 'game') game(); else app.innerHTML = { home, setup, online, lobby, cover, end, editor: ED.list, edit: ED.form }[view]();
     app.dataset.v = view; if (was === view && view !== 'game') app.firstElementChild.scrollTop = top;
-    const sc = $('#scene'); if (sc && innerWidth / innerHeight < .95) sc.setAttribute('viewBox', '600 0 480 900');
+    const sc = $('#scene'); if (sc && innerWidth / innerHeight < .95) sc.setAttribute('viewBox', '322 0 556 900');
     $('#tip').hidden = true;
     if (fk && was === view) { const e = app.querySelector(fk); if (e) { e.focus({ preventScroll: true }); if (val !== null) e.value = val; } }
   }
@@ -264,10 +270,12 @@
     if (passed && G.mode === 'local' && humans(G.s) > 1) return go('cover');
     view = 'game'; render();
   }
-  function buy(id) { if (E.canBuy(G.s, id)) return move({ a: 'buy', id }); const n = E.act(G.s, { a: 'catch' }); if (n && E.canBuy(n, id)) { const h = hist.concat(G.s); G.s = n; move({ a: 'buy', id }); hist = h; render(); return true; } toast(whyNot(G.s, id)); return false; }
+  function buy(id) { if (E.canBuy(G.s, id)) return move({ a: 'buy', id }); const n = E.act(G.s, { a: 'money' }); if (n && E.canBuy(n, id)) { const h = hist.concat(G.s); G.s = n; move({ a: 'buy', id }); hist = h; render(); return true; } toast(whyNot(G.s, id)); return false; }
+  // the edited cards that this game needs, taken from the ones in force
+  function only(market) { let d = {}; try { d = JSON.parse(table ? table.g.defs || '{}' : myDefs() || '{}'); } catch (e) { } const o = {}; for (const id of [...E.FIXED, ...market]) if (d[id]) o[id] = d[id]; return Object.keys(o).length ? JSON.stringify(o) : ''; }
   function begin(players, market) {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0] | 0;
-    return E.runBots(E.create({ players, market, seed }));
+    return E.runBots(E.create({ players, market, seed, defs: only(market) }));
   }
   const reset = () => { hist = []; sel = null; picks = []; endArmed = false; lastHand = ''; lastTurnSeen = -1; };
   function startLocal() {
@@ -283,14 +291,14 @@
     const T = table = { code, g: null, p: {}, up: false, net: null };
     const on = (k, d) => {
       if (table !== T || !d || typeof d !== 'object') return;
-      if (k === 'g') { if (!Array.isArray(d.market) || !d.market.every(id => E.CREW.includes(id)) || (d.s && d.s.ver !== 2)) return; const old = T.g; T.g = d; if (d.s) incoming(old); else if (view === 'lobby' || view === 'end' || view === 'game') { G = null; reset(); go('lobby'); } }
+      if (k === 'g') { if (typeof (d.defs || '') !== 'string' || !Array.isArray(d.market) || (d.s && d.s.ver !== 3)) return; E.use(d.defs); const ok = d.market.every(id => E.CREW.includes(id)); inForce(); if (!ok) return; const old = T.g; T.g = d; if (d.s) incoming(old); else if (view === 'lobby' || view === 'end' || view === 'game') { G = null; reset(); go('lobby'); } }
       else { T.p[k.slice(2)] = { ...d, id: k.slice(2), name: String(d.name || 'Friend').slice(0, 14) }; if (view === 'lobby') render(); }
     };
     T.net = await Net.open(code, on, up => { if (table !== T) return; const was = T.up; T.up = up; if (view === 'lobby') render(); else if (view === 'game' && was && !up) toast('Connection lost. Trying again…'); else if (view === 'game' && !was && up && T.told) toast('Connected again.'); T.told = true; });
     if (table !== T) return T.net.stop();
     save('online', { code }); try { history.replaceState(null, '', '#' + code); } catch (e) { location.hash = code; }
     const seat = { v: Date.now(), t: Date.now(), name: m.name }; T.p[m.id] = { ...seat, id: m.id };
-    if (create) { T.g = { v: 1, w: m.id, host: m.id, market: S.market, preset: S.preset, sets: S.sets, bots: 0 }; put('g', T.g); }
+    if (create) { T.g = { v: 1, w: m.id, host: m.id, market: S.market, preset: S.preset, sets: S.sets, bots: 0, defs: myDefs() }; put('g', T.g); }
     if (T.g && T.g.s) incoming(null); else go('lobby');
     put('p-' + m.id, seat);
   }
@@ -301,7 +309,7 @@
     else { if (G.s.turns !== s.turns) reset(); else { hist = []; picks = []; sel = null; } G.s = s; }
     settle(false);
   }
-  function askSeat() { const s = table.g.s; sheet(`${sheetHead('Which crew are you?')}<p>This game has already started. If you were in it on another device, pick your crew. Otherwise you can watch.</p><div class="list">${s.pl.map((p, i) => p.bot ? '' : `<button class="btn" data-a="claim" data-id="${esc(p.id)}">${dot(i, p.name)} ${esc(p.name)}</button>`).join('')}</div><button class="btn ghost" data-a="close">Just watch</button>`); }
+  function askSeat() { const s = table.g.s; sheet(`${sheetHead('Which house are you?')}<p>This game has already started. If you were in it on another device, pick your house. Otherwise you can watch.</p><div class="list">${s.pl.map((p, i) => p.bot ? '' : `<button class="btn" data-a="claim" data-id="${esc(p.id)}">${dot(i, p.name)} ${esc(p.name)}</button>`).join('')}</div><button class="btn ghost" data-a="close">Just watch</button>`); }
   function lobbyChange(ch) { table.g = { ...table.g, ...ch, v: table.g.v + 1, w: me().id }; put('g', table.g); render(); }
   function leave(forget = true) { if (!table) return; const m = me(); if (forget) { if (table.net && table.g && !table.g.s) { const T = table; T.net.put('p-' + m.id, { v: Date.now(), t: 0, name: m.name, left: true }).catch(() => { }).then(() => setTimeout(() => T.net.stop(), 400)); } else table.net && table.net.stop(); save('online', null); } else table.net && table.net.stop(); table = null; G = null; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
   async function enter(code, create) {
@@ -314,33 +322,42 @@
   }
 
   // ---- help and menus -------------------------------------------------------------
-  const gallery = ids => `<div class="gal">${ids.map(id => `<div class="gi"><div class="mini">${Art.card(id)}</div><div><b>${C[id].n}</b><div class="meta">${meta(id)}</div>${textOf(id)}</div></div>`).join('')}</div>`;
+  const gallery = ids => `<div class="gal">${ids.map(id => `<div class="gi"><div class="mini">${picture(id)}</div><div><b>${C[id].n}</b><div class="meta">${meta(id)}</div>${textOf(id)}</div></div>`).join('')}</div>`;
   const help = () => sheet(`${sheetHead('How to play')}
-    <p>You each start with the same 10 cards. Buy better ones, draw them again later, and own the most <b>Light</b> when the game ends.</p>
-    <h3>Your turn</h3><p>You have 5 cards, 1 order and 1 haul.</p>
-    <p><b>1. Crew.</b> ${I('order')} Each order lets you play one crew card for its effect. Some give you more orders.</p>
-    <p><b>2. Market.</b> ${I('coin')} Play your money cards. ${I('haul')} Each haul lets you buy one card. It goes to your discard pile. Once you go to market you can’t play more crew cards.</p>
+    <p>You each start with the same 10 cards. Buy better ones, draw them again later, and own the most <b>Renown</b> when the game ends.</p>
+    <h3>Your turn</h3><p>You have 5 cards, 1 order and 1 trade.</p>
+    <p><b>1. Decrees.</b> ${I('order')} Each order lets you play one decree for its effect. Some give you more orders.</p>
+    <p><b>2. Market.</b> ${I('coin')} Play your money cards. ${I('trade')} Each trade lets you buy one card. It goes to your discard pile. Once you go to market you can’t play more decrees.</p>
     <p><b>3. Clean up.</b> Everything you played or held is discarded, then you draw 5 new cards. When your deck runs out, your discard pile is shuffled into a new one.</p>
-    <h3>Three kinds of cards</h3><p><b class="tag catch">Money</b> pays for things. <b class="tag beacon">Points</b> give Light at the end but do nothing in your hand, so don’t buy them too early. <b class="tag crew">Crew</b> cards do everything else, and each game has 10 market piles, which can also hold special money and points cards.</p>
-    <h3>The tide</h3><p>It moves every round: low, rising, high, then low again. Many cards do more at one tide. A red dot marks cards that get their bonus now.</p>
-    <h3>Words to know</h3><p><b>Sink</b>: remove a card from the game. Sinking weak cards makes your deck better.<br><b>Take</b>: gain a card without paying or using a haul.<br><b>Trouble</b> cards bother every other crew.</p>
-    <h3>The expansions</h3><p><b>Below Deck.</b> ${I('hold')} Stow cards in your hold and they join your hand at the start of your next turn.<br><b>Storm Season.</b> ${I('storm')} Everyone shares one storm. Whoever pushes it to ${E.STORM} gets 3 coins, every other crew loses 2 cards from hand (never below 3), and the storm starts again at 0.<br><b>Harbour Favours.</b> ${I('favour')} Collect favours, keep them between turns, and spend them when a card lets you.</p>
+    <h3>Three kinds of cards</h3><p><b class="tag money">Money</b> pays for things. <b class="tag points">Points</b> give Renown at the end but do nothing in your hand, so don’t buy them too early. <b class="tag decree">Decrees</b> do everything else, and each game has 10 market piles, which can also hold special money and points cards.</p>
+    <h3>The seasons</h3><p>They turn every round: spring, harvest, winter, then spring again. Many cards do more in one season. A red dot marks cards that get their bonus now.</p>
+    <h3>Words to know</h3><p><b>Banish</b>: remove a card from the game. Banishing weak cards makes your deck better.<br><b>Take</b>: gain a card without paying or using a trade.<br><b>Trouble</b> cards bother every other house.</p>
+    <h3>The expansions</h3><p><b>Desert Caravans.</b> ${I('hold')} Pack cards in your caravan and they join your hand at the start of your next turn.<br><b>Fire Mountain.</b> ${I('heat')} Everyone shares one volcano. Whoever raises its heat to ${E.ERUPT} gets 3 coins, every other house loses 2 cards from hand (never below 3), and the heat starts again at 0.<br><b>Court of Masks.</b> ${I('favour')} Collect favours, keep them between turns, and spend them when a card lets you.</p>
+    <h3>Your own cards</h3><p>Open the card editor from the main menu to change any card or make new ones. In an online game everyone plays with the cards of the person who made the table.</p>
     <h3>Quick buy with a keyboard</h3><p>Hold <kbd>Ctrl</kbd> to mark money, <kbd>Shift</kbd> to mark points or <kbd>Alt</kbd> to mark the market. Each pile shows a number. Press it, or click the pile, to buy the card straight away. 0 is the tenth pile. Any money you need is played for you, and Undo takes it back.</p>
-    <h3>The end</h3><p>When the Great Towers run out, or any 3 piles do (4 with 5 or 6 players), the round is finished so everyone gets the same number of turns. Most Light wins.</p>
+    <h3>The end</h3><p>When the Great Wonders run out, or any 3 piles do (4 with 5 or 6 players), the round is finished so everyone gets the same number of turns. Most Renown wins.</p>
     <h3>Money</h3>${gallery(E.BASE.slice(0, 3))}<h3>Points</h3>${gallery(E.BASE.slice(3))}
-    ${Object.keys(E.SETS).map(x => `<h3>${E.SETS[x].n}</h3>${gallery((x === 'base' ? ['deckhand'] : []).concat(E.sortMarket(E.CREW.filter(id => E.setOf(id) === x))))}`).join('')}`);
+    ${setsHere().map(([x]) => `<h3>${E.SETS[x].n}</h3><p class="note">${E.SETS[x].d}.</p>${gallery((x === 'base' ? ['farmhand'] : []).concat(E.sortMarket(E.CREW.filter(id => E.setOf(id) === x))))}`).join('')}`);
   function menu() {
     const s = G.s, away = G.mode === 'online' && !s.over && !myTurn() && viewer() >= 0;
-    sheet(`${sheetHead(GAME_NAME)}<div class="list"><button class="btn" data-a="mycards">My cards</button><button class="btn" data-a="cards">Cards in this game</button><button class="btn" data-a="log">Ship’s log</button><button class="btn" data-a="help">How to play</button>
+    sheet(`${sheetHead(GAME_NAME)}<div class="list"><button class="btn" data-a="mycards">My cards</button><button class="btn" data-a="cards">Cards in this game</button><button class="btn" data-a="log">Chronicle</button><button class="btn" data-a="help">How to play</button>
       ${G.mode === 'online' ? `<button class="btn" data-a="${link() ? 'share' : 'copycode'}">Invite or rejoin: ${esc(table.code)}</button>` : ''}${away ? `<button class="btn" data-a="standin">Let the computer play ${esc(s.pl[s.turn].name)}’s turn</button>` : ''}
       <button class="btn" data-a="quit">${G.mode === 'online' ? 'Leave the table' : 'Main menu (your game is saved)'}</button></div>`);
   }
   function mycards() {
     const p = G.s.pl[viewer()]; if (!p) return; const n = a => { const m = {}; a.forEach(id => m[id] = (m[id] || 0) + 1); return Object.entries(m).sort((x, y) => C[y[0]].c - C[x[0]].c).map(([id, k]) => `<div class="line"><b>${k}</b> × ${C[id].n}</div>`).join('') || '<p class="note">None</p>'; };
-    sheet(`${sheetHead('My cards')}<p>${E.owned(p).length} cards worth ${E.lightOf(p)} Light so far. ${p.deck.length} are waiting in your deck.</p><h3>Everything you own</h3>${n(E.owned(p))}<h3>In your discard pile</h3>${n(p.disc)}`);
+    sheet(`${sheetHead('My cards')}<p>${E.owned(p).length} cards worth ${E.lightOf(p)} Renown so far. ${p.deck.length} are waiting in your deck.</p><h3>Everything you own</h3>${n(E.owned(p))}<h3>In your discard pile</h3>${n(p.disc)}`);
   }
   async function copy(t, msg) { try { await navigator.clipboard.writeText(t); toast(msg); } catch (e) { toast(t); } }
   async function share() { const url = link(); if (navigator.share) { try { return await navigator.share({ title: GAME_NAME, text: `Join my ${GAME_NAME} table. The code is ${table.code}.`, url }); } catch (e) { if (e.name === 'AbortError') return; } } copy(url, 'Link copied.'); }
+
+  // ---- card editor -------------------------------------------------------------------
+  const ED = CardEditor({ E, I, esc, card, sheet, sheetHead, toast, copy, seasonLine, picture, rem, go, render, view: () => view,
+    edits: () => edits,
+    store: e => {
+      edits = e; save('cards', e); if (!table) G = null; inForce();
+      const bad = S.market.some(id => !E.CREW.includes(id)); if (bad) { S.market = E.PRESETS[0].m; S.preset = 0; } if (S.sets.some(k => !setsHere().some(x => x[0] === k))) S.sets = ['base']; save('setup', S);
+    } });
 
   // ---- input -----------------------------------------------------------------------
   const toggle = (i, max) => { if (picks.includes(i)) picks = picks.filter(x => x !== i); else if (max === 1) picks = [i]; else if (picks.length < max) picks.push(i); };
@@ -353,20 +370,20 @@
     unseat: d => { if (S.seats.length > 2) S.seats.splice(d.i, 1); else S.seats[d.i] = { name: '', bot: false }; if (S.seats.every(x => x.bot)) S.seats[0] = { name: '', bot: false }; render(); },
     preset: d => { const m = E.PRESETS[d.i].m; mk().set(m, +d.i, [...new Set(m.map(E.setOf))]); }, mix: () => mk().set(E.randomMarket(mk().sets), -1),
     set: d => { let x = mk().sets.slice(); x = x.includes(d.id) ? x.filter(k => k !== d.id) : x.concat(d.id); if (!x.length) return toast('Keep at least one set.'); mk().set(E.randomMarket(x), -1, x); },
-    mixcard: d => { const can = view !== 'lobby' || table.g.host === me().id; sheet(`${sheetHead(C[d.id].n)}<div class="gi" style="font-size:1.05rem"><div class="mini" style="width:9rem">${Art.card(d.id)}</div><div><div class="meta">${meta(d.id)}</div>${textOf(d.id)}</div></div>${can ? `<div class="foot"><button class="btn go" data-a="swap" data-id="${d.id}">Swap for a random card</button></div>${Object.keys(E.SETS).map(x => `<h3>${E.SETS[x].n}</h3><div class="pills">${E.sortMarket(E.CREW.filter(id => E.setOf(id) === x && !mk().m.includes(id))).map(id => `<button class="pill" data-a="swap" data-id="${d.id}" data-to="${id}">${C[id].n} (${C[id].c})</button>`).join('')}</div>`).join('')}` : ''}`); },
+    mixcard: d => { const can = view !== 'lobby' || table.g.host === me().id; sheet(`${sheetHead(C[d.id].n)}<div class="gi" style="font-size:1.05rem"><div class="mini" style="width:9rem">${Art.card(d.id)}</div><div><div class="meta">${meta(d.id)}</div>${textOf(d.id)}</div></div>${can ? `<div class="foot"><button class="btn go" data-a="swap" data-id="${d.id}">Swap for a random card</button>${view === 'setup' ? `<button class="btn" data-a="cardedit" data-id="${d.id}">Edit this card</button>` : ''}</div>${setsHere().map(([x]) => `<h3>${E.SETS[x].n}</h3><div class="pills">${E.sortMarket(E.CREW.filter(id => E.setOf(id) === x && !mk().m.includes(id))).map(id => `<button class="pill" data-a="swap" data-id="${d.id}" data-to="${id}">${C[id].n} (${C[id].c})</button>`).join('')}</div>`).join('')}` : ''}`); },
     swap: d => { const { m, set } = mk(), rest = E.CREW.filter(id => !m.includes(id) && mk().sets.includes(E.setOf(id))); if (!d.to && !rest.length) return; sheet(); set(E.sortMarket(m.map(id => id === d.id ? d.to || rest[Math.floor(Math.random() * rest.length)] : id)), -1); },
-    start: startLocal, uncover: () => go('game'),
+    ...ED.on, start: startLocal, uncover: () => go('game'),
     leave: () => { leave(); go('home'); }, share, copycode: () => copy(table.code, 'Code copied.'), bots: d => lobbyChange({ bots: Math.max(0, table.g.bots + +d.n) }),
     ostart: () => { const ps = people(); const pl = ps.map(p => ({ id: p.id, name: p.name })); for (let i = 0; i < table.g.bots && pl.length < 6; i++) pl.push({ id: 'bot' + i, name: BOTS[i], bot: true }); if (pl.length < 2) return; reset(); G = { mode: 'online', s: begin(pl, table.g.market), seat: me().id }; commit(G.s); settle(false); },
     claim: d => { save('seat.' + table.code, d.id); G.seat = d.id; sheet(); reset(); render(); },
     standin: () => { if (myTurn() || G.s.over) return sheet(); sheet(); commit(E.runBots(E.botTurn(G.s))); reset(); settle(false); },
-    menu, mycards, cards: () => sheet(`${sheetHead('Cards in this game')}${gallery(G.s.order.slice(7).concat(G.s.order.slice(0, 7), 'deckhand'))}`), log: () => sheet(`${sheetHead('Ship’s log')}${logLines(90)}`),
-    tide: () => toast(`Tides go low, rising, high. Next round: ${E.TIDE_NAME[E.nextTide(G.s)].toLowerCase()}.`),
+    menu, mycards, cards: () => sheet(`${sheetHead('Cards in this game')}${gallery(G.s.order.slice(7).concat(G.s.order.slice(0, 7), 'farmhand'))}`), log: () => sheet(`${sheetHead('Chronicle')}${logLines(90)}`),
+    season: () => toast(`Seasons go spring, harvest, winter. Next round: ${E.SEASON_NAME[E.nextSeason(G.s)].toLowerCase()}.`),
     quit: () => { sheet(); if (G && G.mode === 'online') { const over = G.s.over; const t = table.code; leave(over); if (!over) save('online', { code: t }); } else { save('active', null); if (G && G.s.over) save('local', null); } G = null; go('home'); },
-    again: () => { if (G.mode === 'online') { if (table.g.s) { G = null; table.g = { v: table.g.v + 1, w: me().id, host: me().id, market: table.g.market, preset: table.g.preset, sets: table.g.sets, bots: table.g.bots }; put('g', table.g); } reset(); go('lobby'); } else { save('local', null); G = null; go('setup'); } },
+    again: () => { if (G.mode === 'online') { if (table.g.s) { G = null; table.g = { v: table.g.v + 1, w: me().id, host: me().id, market: table.g.market, preset: table.g.preset, sets: table.g.sets, bots: table.g.bots, defs: table.g.defs }; put('g', table.g); } reset(); go('lobby'); } else { save('local', null); G = null; go('setup'); } },
     undo: () => { const p = hist.pop(); if (!p) return; const n = JSON.parse(JSON.stringify(p)); n.v = G.s.v + 1; sel = null; picks = []; endArmed = false; commit(n); render(); },
-    catch: () => move({ a: 'catch' }), tomarket: () => move({ a: E.handCoins(G.s) ? 'catch' : 'market' }), storminfo: () => toast(`The storm is at ${G.s.storm}. Whoever pushes it to ${E.STORM} gets 3 coins, and the other crews lose cards.`),
-    end: () => { const s = G.s, can = s.t.hauls > 0 && !s.t.bought.length && s.order.some(id => C[id].c >= 2 && buyable(s, id)); if (can && !endArmed) { endArmed = true; render(); return; } move({ a: 'end' }); },
+    money: () => move({ a: 'money' }), tomarket: () => move({ a: E.handCoins(G.s) ? 'money' : 'market' }), heatinfo: () => toast(`The heat is at ${G.s.heat}. Whoever raises it to ${E.ERUPT} gets 3 coins, and the other houses lose cards.`),
+    end: () => { const s = G.s, can = s.t.trades > 0 && !s.t.bought.length && s.order.some(id => C[id].c >= 2 && buyable(s, id)); if (can && !endArmed) { endArmed = true; render(); return; } move({ a: 'end' }); },
     unsel: () => { sel = null; render(); }, play: () => move({ a: 'play', i: sel.i }), buy: () => buy(sel.id), taken: () => move({ a: 'answer', v: sel.id }),
     confirm: () => move({ a: 'answer', v: picks.slice() }),
     opt: d => { const a = G.s.ask; if (a.max === 1) return move({ a: 'answer', v: [+d.i] }); toggle(+d.i, a.max); render(); },
@@ -377,7 +394,7 @@
       if (a) { if (a.type === 'hand' && (!a.only || a.only.includes(i))) { toggle(i, a.max); render(); } return; }
       if (myTurn() && E.canPlay(G.s, i) && (!touch || (sel && sel.z === 'hand' && sel.i === i))) return move({ a: 'play', i });
       sel = touch && !(sel && sel.z === 'hand' && sel.i === i) ? { z: 'hand', i } : null;
-      if (!touch && myTurn()) toast(C[d.id].k === 'crew' ? noCrew(G.s) : 'This card can’t be played. It counts at the end.'); render();
+      if (!touch && myTurn()) toast(C[d.id].k === 'decree' ? noCrew(G.s) : 'This card can’t be played. It counts at the end.'); render();
     },
     market: d => {
       if (mark) return quick(d.id);
@@ -395,8 +412,9 @@
     if (b.closest('#sheet') && ['quit', 'share', 'copycode'].includes(b.dataset.a)) sheet();
     on[b.dataset.a](b.dataset);
   });
-  addEventListener('submit', e => { e.preventDefault(); on.join(); });
-  addEventListener('input', e => { const i = e.target.dataset.seat; if (i) { S.seats[i].name = e.target.value; save('setup', S); } if (e.target.id === 'code') e.target.value = Net.clean(e.target.value); });
+  addEventListener('submit', e => { e.preventDefault(); if (view === 'online') on.join(); });
+  addEventListener('change', e => { if (view === 'edit' && e.target.dataset.p) ED.input(e.target, true); });
+  addEventListener('input', e => { if (view === 'edit' && e.target.dataset.p && e.target.tagName !== 'SELECT' && e.target.type !== 'checkbox') return ED.input(e.target);  const i = e.target.dataset.seat; if (i) { S.seats[i].name = e.target.value; save('setup', S); } if (e.target.id === 'code') e.target.value = Net.clean(e.target.value); });
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#sheet').hidden) sheet(); else if (sel) { sel = null; render(); } $('#tip').hidden = true; } });
   // Hold Ctrl, Shift or Alt to mark a part of the table, then press a number to buy from it.
   let mark = null;
