@@ -29,7 +29,7 @@ const Engine = (() => {
     topHand:   { g: 'Your cards', l: 'Put a hand card on your deck', p: [], t: () => 'Put a card from your hand on top of your deck.' },
     fetch:     { g: 'Your cards', l: 'Take back from your discard pile', p: [[1, 1, 5]], t: n => `Take ${n === 1 ? 'a card' : n + ' cards'} from your discard pile into your hand.` },
     twice:     { g: 'Your cards', l: 'Play a decree twice', p: [[4, 2, 99]], t: n => `Play a decree${n > 20 ? '' : ` costing up to ${n}`} from your hand twice.` },
-    banish:    { g: 'Banish and take', l: 'Banish cards from hand', p: [[0, 0, 5], [2, 1, 9], { none: 'no bonus', coin: '+1 coin each', favour: '+1 favour each' }], t: (a, b, x) => `Banish ${a === b ? s_(b, 'card') : `up to ${s_(b, 'card')}`} from your hand.${{ coin: ' +1 coin for each.', favour: ' +1 favour for each.' }[x] || ''}` },
+    banish:    { g: 'Banish and take', l: 'Banish cards from hand', p: [[0, 0, 5], [2, 1, 9], { none: 'no bonus', coin: '+1 coin each', favour: '+1 favour each' }], t: (a, b, x) => `${a === b ? `Banish ${s_(b, 'card')}` : b === 1 ? 'You may banish a card' : `Banish up to ${s_(b, 'card')}`} from your hand.${{ coin: ' +1 coin for each.', favour: ' +1 favour for each.' }[x] || ''}` },
     take:      { g: 'Banish and take', l: 'Take a card from the market', p: [[3, 0, 12], WHERE], t: (n, w) => `Take a card costing up to ${n}${w === 'disc' ? '' : w === 'deck' ? ' and put it on top of your deck' : ' into your hand'}.` },
     gain:      { g: 'Banish and take', l: 'Take a basic card', p: ['card', WHERE], t: (id, w) => `Take ${art(id)}${w === 'disc' ? '' : w === 'deck' ? ' and put it on top of your deck' : ' into your hand'}.` },
     swap:      { g: 'Banish and take', l: 'Return a card, take a dearer one', p: [[1, 0, 6]], t: n => `Return a card from your hand to the market. Take one costing up to ${n} more into your hand.` },
@@ -42,6 +42,7 @@ const Engine = (() => {
     nextOrders:{ g: 'Next turn', l: 'More orders next turn', p: [[1, 1, 5]], t: n => `Next turn: +${s_(n, 'order')}.` },
     nextCoins: { g: 'Next turn', l: 'More coins next turn', p: [[1, 1, 5]], t: n => `Next turn: +${s_(n, 'coin')}.` },
     raid:      { g: 'Trouble for others', x: 1, l: 'Raid their top card', p: [], t: () => 'Each other house turns over the top card of their deck. If it is money they discard it and you get +1 coin.' },
+    mill:      { g: 'Trouble for others', x: 1, l: 'They discard their top card', p: [], t: () => 'Each other house discards the top card of their deck.' },
     levy:      { g: 'Trouble for others', x: 1, l: 'They start with fewer coins', p: [[1, 1, 2]], t: n => `Each other house starts their next turn ${s_(n, 'coin')} down.` },
     tape:      { g: 'Trouble for others', x: 1, l: 'They take Red Tape', p: [], t: () => 'Each other house takes a Red Tape.' },
     hit:       { g: 'Trouble for others', x: 1, l: 'They lose a random hand card', p: [], t: () => 'Each other house with 4 or more cards in hand discards one at random.' },
@@ -74,36 +75,36 @@ const Engine = (() => {
     aqueduct: { n: 'Aqueduct', k: 'points', c: 5, light: 3 },
     wonder:   { n: 'Great Wonder', k: 'points', c: 9, light: 7 },
     tape:     { n: 'Red Tape', k: 'tape', c: 0, light: -1 },
-    farmhand: { n: 'Farmhand', k: 'decree', c: 2, do: [['coins', 1]], season: ['spring', [['coins', 1]]] },
+    farmhand: { n: 'Farmhand', k: 'decree', c: 2, do: [['cards', 1], ['coins', 1]] },
 
-    // --- The Heartland: the base set, built around the seasons
-    falcon:   { n: 'Falcon Scout', k: 'decree', c: 2, do: [['orders', 1], ['peek', 2]], season: ['winter', [['orders', 1], ['peek', 4]], 1] },
-    fields:   { n: 'River Fields', k: 'decree', c: 2, do: [['coins', 2]], season: ['spring', [['cards', 2]]] },
-    auditor:  { n: 'Auditor', k: 'decree', c: 2, do: [['banish', 0, 2, 'none']], season: ['harvest', [['banish', 0, 2, 'coin']], 1] },
+    // --- The Heartland: the base set. Plain cards that always do the same thing
+    falcon:   { n: 'Falcon Scout', k: 'decree', c: 2, do: [['orders', 1], ['peek', 3]] },
+    fields:   { n: 'River Fields', k: 'decree', c: 2, do: [['coins', 2]] },
+    auditor:  { n: 'Auditor', k: 'decree', c: 3, do: [['coins', 1], ['banish', 0, 2, 'none']] },
     hounds:   { n: 'Palace Hounds', k: 'decree', c: 2, shield: 1, do: [['cards', 1], ['orders', 1]] },
-    pigeon:   { n: 'Courier Pigeon', k: 'decree', c: 2, do: [['orders', 1], ['nextCards', 2]] },
-    iceroad:  { n: 'Ice Road', k: 'decree', c: 3, do: [['orders', 2], ['coins', 1]], season: ['winter', [['cards', 1]]] },
-    seeds:    { n: 'Seed Keeper', k: 'decree', c: 3, do: [['cycle', 1]], season: ['spring', [['orders', 1]]] },
+    pigeon:   { n: 'Courier Pigeon', k: 'decree', c: 2, do: [['cards', 2], ['discard', 1]] },
+    iceroad:  { n: 'Ice Road', k: 'decree', c: 3, do: [['orders', 2], ['coins', 1]] },
+    seeds:    { n: 'Seed Keeper', k: 'decree', c: 3, do: [['coins', 1], ['cycle', 0]] },
     surveyor: { n: 'Surveyor', k: 'decree', c: 3, do: [['orders', 1], ['cards', 2], ['topHand']] },
-    riders:   { n: 'Tax Riders', k: 'decree', c: 3, do: [['coins', 1], ['raid']] },
-    calendar: { n: 'Star Calendar', k: 'decree', c: 3, do: [['cards', 1], ['orders', 1], ['setSeason']] },
-    parade:   { n: 'Lantern Parade', k: 'decree', c: 3, do: [['orders', 1], ['perPoints', 1]], season: ['winter', [['orders', 1], ['perPoints', 2]], 1] },
-    granary:  { n: 'Granary', k: 'decree', c: 4, do: [['trades', 1], ['grain', 3]] },
-    bricks:   { n: 'Brickworks', k: 'decree', c: 4, do: [['coins', 1], ['take', 3, 'disc']], season: ['winter', [['coins', 1], ['take', 5, 'disc']], 1] },
-    records:  { n: 'Hall of Records', k: 'decree', c: 4, do: [['orders', 1], ['fetch', 1]], season: ['spring', [['orders', 1], ['fetch', 2]], 1] },
-    exchange: { n: 'Exchange House', k: 'decree', c: 4, do: [['orders', 1], ['swap', 1]], season: ['winter', [['orders', 1], ['swap', 3]], 1] },
+    riders:   { n: 'Tax Riders', k: 'decree', c: 3, do: [['coins', 2], ['mill']] },
+    calendar: { n: 'Star Calendar', k: 'decree', c: 5, do: [['cards', 2], ['orders', 2], ['topHand']] },
+    parade:   { n: 'Lantern Parade', k: 'decree', c: 4, do: [['orders', 1], ['trades', 1], ['coins', 2]] },
+    granary:  { n: 'Granary', k: 'decree', c: 4, do: [['cards', 2], ['trades', 1]] },
+    bricks:   { n: 'Brickworks', k: 'decree', c: 3, do: [['coins', 1], ['take', 3, 'disc']] },
+    records:  { n: 'Hall of Records', k: 'decree', c: 4, do: [['orders', 1], ['fetch', 1]] },
+    exchange: { n: 'Exchange House', k: 'decree', c: 4, do: [['orders', 1], ['swap', 1]] },
     fort:     { n: 'Crumbling Fort', k: 'decree', c: 4, do: [['coins', 2], ['cashIn', 5]] },
-    mine:     { n: 'Salt Mine', k: 'decree', c: 4, do: [['trades', 1], ['coins', 1], ['gain', 'salt', 'disc']], season: ['harvest', [['trades', 1], ['coins', 1], ['gain', 'salt', 'deck']], 1] },
-    levy:     { n: 'Road Levy', k: 'decree', c: 4, do: [['cards', 2], ['levy', 1]] },
-    mosaic:   { n: 'Great Mosaic', k: 'points', c: 4, per: 4, of: 'kinds' },
-    barge:    { n: 'River Barge', k: 'decree', c: 5, do: [['cards', 3]], season: ['harvest', [['orders', 1]]] },
-    gates:    { n: 'Four Gates', k: 'decree', c: 5, do: [['chooseTwo']] },
-    pushers:  { n: 'Paper Pushers', k: 'decree', c: 5, do: [['cards', 1], ['coins', 1], ['tape']], season: ['harvest', [['orders', 1]]] },
-    maps:     { n: 'Map Room', k: 'decree', c: 5, do: [['orders', 1], ['drawTo', 5]], season: ['winter', [['orders', 1], ['drawTo', 6]], 1] },
-    grove:    { n: 'Cherry Grove', k: 'money', c: 5, coin: 2, scoin: ['spring', 4] },
-    poet:     { n: 'Court Poet', k: 'decree', c: 5, do: [['coins', 2], ['renown', 1]], season: ['harvest', [['coins', 2], ['renown', 2]], 1] },
-    twins:    { n: 'Twin Regents', k: 'decree', c: 5, do: [['twice', 4]], season: ['winter', [['twice', 99]], 1] },
-    siege:    { n: 'Siege Tower', k: 'decree', c: 6, do: [['coins', 3], ['hit']], season: ['winter', [['cards', 1]]] },
+    mine:     { n: 'Salt Mine', k: 'decree', c: 4, do: [['trades', 1], ['coins', 1], ['gain', 'salt', 'disc']] },
+    levy:     { n: 'Road Levy', k: 'decree', c: 4, do: [['cards', 1], ['coins', 2]] },
+    mosaic:   { n: 'Great Mosaic', k: 'points', c: 5, light: 2, buy: [['gain', 'salt', 'disc']] },
+    barge:    { n: 'River Barge', k: 'decree', c: 5, do: [['cards', 3], ['trades', 1]] },
+    gates:    { n: 'Four Gates', k: 'decree', c: 6, do: [['cards', 1], ['orders', 1], ['coins', 2]] },
+    pushers:  { n: 'Paper Pushers', k: 'decree', c: 5, do: [['cards', 1], ['coins', 1], ['tape']] },
+    maps:     { n: 'Map Room', k: 'decree', c: 5, do: [['cards', 4], ['discard', 1]] },
+    grove:    { n: 'Cherry Grove', k: 'money', c: 5, coin: 2, do: [['cards', 1]] },
+    poet:     { n: 'Court Poet', k: 'decree', c: 5, do: [['cards', 2], ['coins', 1], ['banish', 0, 1, 'none']] },
+    twins:    { n: 'Twin Regents', k: 'decree', c: 4, do: [['twice', 4]] },
+    siege:    { n: 'Siege Tower', k: 'decree', c: 6, do: [['coins', 3], ['hit']] },
 
     // --- Desert Caravans: pack cards today and they arrive next turn
     saddle:   { n: 'Saddlebag', k: 'decree', x: 'desert', c: 2, do: [['cards', 1], ['orders', 1], ['pack', 0, 1, 'none']] },
@@ -130,7 +131,7 @@ const Engine = (() => {
     phoenix:  { n: 'Phoenix Nest', k: 'decree', x: 'fire', c: 6, do: [['cards', 2], ['orders', 2], ['heat', 1]] },
 
     // --- Court of Masks: collect favours at the palace and call them in when it counts
-    whisper:  { n: 'Palace Whisper', k: 'decree', x: 'court', c: 2, do: [['orders', 1], ['favour', 1]], season: ['harvest', [['cards', 1]]] },
+    whisper:  { n: 'Palace Whisper', k: 'decree', x: 'court', c: 3, do: [['cards', 1], ['orders', 1], ['favour', 1]] },
     promise:  { n: 'Old Promise', k: 'decree', x: 'court', c: 3, do: [['cards', 2], ['spend', 1, [['orders', 2]]]] },
     scribe:   { n: 'Court Scribe', k: 'decree', x: 'court', c: 3, do: [['coins', 1], ['trades', 1], ['favour', 1]] },
     herald:   { n: 'Masked Herald', k: 'decree', x: 'court', c: 4, do: [['cards', 1], ['orders', 1], ['spend', 1, [['coins', 2]]]] },
@@ -143,7 +144,7 @@ const Engine = (() => {
   };
   const BASE = ['grain', 'salt', 'silk', 'stone', 'aqueduct', 'wonder', 'tape'], FIXED = [...BASE, 'farmhand'];
   const SETS = {
-    base: { n: 'The Heartland', d: 'The base game: farms, roads and the turning seasons' },
+    base: { n: 'The Heartland', d: 'The base game: short, plain cards' },
     desert: { n: 'Desert Caravans', d: 'Pack cards today and unload them next turn' },
     fire: { n: 'Fire Mountain', d: 'One shared volcano, and a prize for waking it' },
     court: { n: 'Court of Masks', d: 'Collect favours and spend them at the right time' },
@@ -181,7 +182,7 @@ const Engine = (() => {
     return o;
   }
   // which shared rules a card touches: the volcano, favours or the caravan
-  const touches = (d, set) => uses(d, op => FX[op].g === SETS[set].n) || (set === 'fire' ? !!d.hot : set === 'court' ? d.of === 'favours' || uses(d, op => op === 'banish') && JSON.stringify(d).includes('"favour"') : false);
+  const touches = (d, set) => uses(d, op => !!SETS[set] && FX[op].g === SETS[set].n) || (set === 'fire' ? !!d.hot : set === 'season' ? !!(d.season || d.scoin || uses(d, op => op === 'setSeason')) : set === 'court' ? d.of === 'favours' || uses(d, op => op === 'banish') && JSON.stringify(d).includes('"favour"') : false);
   const uses = (d, test) => { const has = fx => (fx || []).some(([op, ...a]) => test(op) || a.some(y => Array.isArray(y) && has(y))); return has(d.do) || has(d.buy) || has(d.season && d.season[1]); };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // fills in what follows from the data: rules text, season line, whether it is trouble
@@ -211,7 +212,7 @@ const Engine = (() => {
   const PRESETS = [
     { n: 'First reign', d: 'Friendly cards with no trouble', m: ['fields', 'auditor', 'iceroad', 'seeds', 'parade', 'bricks', 'mine', 'barge', 'maps', 'poet'] },
     { n: 'Rival houses', d: 'Houses get in each other’s way', m: ['hounds', 'falcon', 'iceroad', 'riders', 'calendar', 'levy', 'granary', 'pushers', 'gates', 'siege'] },
-    { n: 'Grand plans', d: 'Long chains and clever swaps', m: ['pigeon', 'surveyor', 'iceroad', 'calendar', 'records', 'exchange', 'fort', 'mosaic', 'twins', 'grove'] },
+    { n: 'Grand plans', d: 'Long chains and upgrades', m: ['pigeon', 'surveyor', 'iceroad', 'calendar', 'records', 'exchange', 'fort', 'mosaic', 'twins', 'grove'] },
     { n: 'Across the sands', d: 'Desert Caravans with the Heartland', m: ['saddle', 'cook', 'camp', 'camels', 'palace', 'march', 'auditor', 'iceroad', 'bricks', 'poet'] },
     { n: 'Restless mountain', d: 'Fire Mountain with the Heartland', m: ['ash', 'lava', 'rite', 'ember', 'drums', 'phoenix', 'hounds', 'iceroad', 'mine', 'gates'] },
     { n: 'Palace politics', d: 'Court of Masks with the Heartland', m: ['whisper', 'promise', 'herald', 'petition', 'mirrors', 'match', 'blackmail', 'fields', 'bricks', 'barge'] },
@@ -313,6 +314,7 @@ const Engine = (() => {
     cashIn: (s, p, [n]) => { const id = s.t.cur; if (id && p.play.includes(id) && affordable(s, n).length) s.ask = { type: 'choice', options: ['Banish it', 'Keep it'], min: 1, max: 1, text: `Banish ${C[id].n} to take a card costing up to ${n}?`, then: 'cashIn', id, n }; },
     chooseTwo: s => { s.ask = { type: 'choice', options: ['+2 cards', '+2 orders', '+2 coins', '+1 trade and banish a card'], min: 2, max: 2, text: 'Choose two.', then: 'two' }; },
     twice: (s, p, [max]) => { const only = p.hand.map((id, i) => C[id].k === 'decree' && C[id].c <= max ? i : -1).filter(i => i >= 0); if (only.length) s.ask = { type: 'hand', min: 0, max: 1, only, text: 'Choose a decree to play twice.', verb: 'Play twice', then: 'twice' }; },
+    mill: s => trouble(s, (o, i) => { if (!o.deck.length) { o.deck = shuffle(s, o.disc); o.disc = []; } const id = o.deck.pop(); if (id) { o.disc.push(id); log(s, `loses ${art(id)} from their deck`, i); } }),
     raid: s => trouble(s, (o, i) => {
       if (!o.deck.length) { o.deck = shuffle(s, o.disc); o.disc = []; } const id = o.deck.pop(); if (!id) return;
       if (C[id].k === 'money') { o.disc.push(id); s.t.coins++; log(s, `loses ${art(id)} to a raid`, i); } else { o.deck.push(id); log(s, `turns over ${art(id)}`, i); }
@@ -422,7 +424,7 @@ const Engine = (() => {
   }
 
   // ---- computer players -----------------------------------------------------
-  const W = { cards: 1.5, orders: 1.1, trades: .5, coins: 1.3, renown: 2, drawTo: .7, peek: .5, cycle: .7, fetch: 1.2, twice: .9, banish: 1, take: .75, gain: 1.6, swap: .8, cashIn: .3, perPoints: .7, grain: .5, chooseTwo: 5, nextCards: 1.1, nextOrders: .5, nextCoins: .9, raid: 1.4, levy: .9, tape: 2.6, hit: 1.6, pack: .5, load: 1.1, guard: .5, heat: .3, heatCoins: 1.5, cool: 1.3, heatTake: 1.5, favour: .7, spend: .8, blackmail: .8 };
+  const W = { cards: 1.5, orders: 1.1, trades: .5, coins: 1.3, renown: 2, drawTo: .7, peek: .5, cycle: .7, fetch: 1.2, twice: .9, banish: 1, take: .75, gain: 1.6, swap: .8, cashIn: .3, perPoints: .7, grain: .5, chooseTwo: 5, nextCards: 1.1, nextOrders: .5, nextCoins: .9, raid: 1.4, mill: .6, levy: .9, tape: 2.6, hit: 1.6, pack: .5, load: 1.1, guard: .5, heat: .3, heatCoins: 1.5, cool: 1.3, heatTake: 1.5, favour: .7, spend: .8, blackmail: .8 };
   const worth = fx => (fx || []).reduce((v, [op, a, c]) => v + (op === 'spend' ? .5 * worth(c) : op === 'ifHeat' ? .5 * worth(c) + .4 : (W[op] || 0) * (['swap', 'banish', 'pack'].includes(op) ? 1.4 : typeof a === 'number' ? Math.min(a, 6) : 1)), 0);
   const LIKE = { tape: -9, grain: 0, salt: 5.2, silk: 11, stone: .2, aqueduct: .4, wonder: 20, farmhand: .5 };
   const like = id => { const d = C[id]; if (d.k === 'tape') return -9; if (d.k === 'points') return id in LIKE && !d.do ? LIKE[id] : .4; if (d.k === 'money') return id in LIKE && d.coin === BUILTIN[id].coin ? LIKE[id] : d.coin * 2.6 + (d.scoin ? 1.5 : 0) + (d.hot ? 1.5 : 0) + worth(d.do); return id === 'farmhand' ? .5 : worth(d.do) + (d.season ? .5 : 0) + (d.shield ? .6 : 0); };
