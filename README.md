@@ -1,6 +1,6 @@
 # Saltlight (working name)
 
-A deck-building card game for 2 to 6 players on a stormy coast. Play by passing one device around, against computer crews, or online with a link or an 8-character code. It runs in any current browser, from small phones to TVs, with touch, mouse or keyboard.
+A deck-building card game for 2 to 6 players on a stormy coast. Play by passing one device around, against computer crews, or online with a link or an 8-character code. There is a base set and three expansions to mix in: Below Deck, Storm Season and Harbour Favours. It runs in any current browser, from small phones to TVs, with touch, mouse or keyboard.
 
 It is a static page with no build step and no server of its own: open `index.html` through any web host.
 
@@ -13,6 +13,8 @@ It is a static page with no build step and no server of its own: open `index.htm
 | `ui.js`, `style.css` | Screens, layout and input |
 
 To rename the game, change `GAME_NAME` in `config.js` and the `<title>` in `index.html`.
+
+To add a card, give it an entry in `engine.js` (`x` names its expansion) and a picture in `art.js`. When you publish a change, raise the `?v=` numbers in `index.html` so nobody keeps an old copy.
 
 ## Online play
 
