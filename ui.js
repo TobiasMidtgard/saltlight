@@ -1,0 +1,386 @@
+/* Screens, input and layout. The rules live in engine.js, sharing in net.js. */
+(() => {
+  const E = Engine, C = E.C, $ = s => document.querySelector(s), app = $('#app');
+  const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const load = (k, d = null) => { try { const v = JSON.parse(localStorage.getItem('sl.' + k)); return v === null ? d : v; } catch (e) { return d; } };
+  const save = (k, v) => { try { v === null ? localStorage.removeItem('sl.' + k) : localStorage.setItem('sl.' + k, JSON.stringify(v)); } catch (e) { } };
+  const COLORS = ['#f2553d', '#16808a', '#8a3d6b', '#b9770e', '#3f7a3a', '#4a5fa8'];
+  const BOTS = ['Captain Brine', 'Old Marit', 'Salty Finn', 'Dame Pearl', 'Tar Jakob'];
+  document.title = GAME_NAME;
+
+  let G = null;          // the running game: { mode:'local'|'online', s, ... }
+  let view = 'home';     // home | setup | online | lobby | cover | game | end
+  let sel = null;        // { z:'hand', i } or { z:'market', id }
+  let picks = [];        // chosen indexes for the current decision
+  let hist = [];         // earlier states of this turn that revealed nothing new
+  let endArmed = false, touch = matchMedia('(hover: none)').matches, lastHand = '', lastTurnSeen = -1, table = null;
+
+  // ---- small pieces ----------------------------------------------------------
+  const I = Art.icon;
+  function chips(id) {
+    const c = C[id], out = [];
+    if (c.coin) out.push([I('coin'), c.lowcoin && G && G.s.t && E.tide(G.s) === 'low' ? c.lowcoin : c.coin]);
+    if (c.light) out.push([I('light'), c.light]); if (c.per) out.push([I('light'), '1 per 4']);
+    for (const [op, n] of c.do || []) { const m = { cards: 'card', orders: 'order', coins: 'coin', hauls: 'haul' }[op]; if (m) out.push([I(m), '+' + n]); }
+    return out.length ? `<span class="chips">${out.map(([a, b]) => `<i>${a} ${b}</i>`).join('')}</span>` : '';
+  }
+  const tideNow = () => G && G.s && G.s.t ? E.tide(G.s) : null;
+  const tideLine = id => { const t = C[id].tide; return t ? `<span class="tdl${tideNow() === t[0] ? ' now' : ''}">${I(t[0])} ${E.TIDE_NAME[t[0]]}: ${t[1]}</span>` : ''; };
+  const textOf = id => C[id].t + tideLine(id);
+  const KIND = { catch: 'Catch', beacon: 'Beacon', crew: 'Crew', weed: 'Weed' };
+  const meta = id => `${KIND[C[id].k]}${C[id].trouble ? ', trouble' : ''} · costs ${C[id].c}`;
+  function card(id, o = {}) {
+    const c = C[id], full = o.w >= 150 && o.tall, cls = ['card', c.k, ...(o.cls || [])];
+    if (o.live && c.tide && c.tide[0] === tideNow()) cls.push('tdon');
+    const label = `${c.n}, ${meta(id)}${o.count != null ? ', ' + o.count + ' left' : ''}. ${c.t}`;
+    return `<button class="${cls.join(' ')}" style="--w:${o.w || 100}" ${o.attr || ''} aria-label="${esc(label)}"><span class="art">${Art.card(id)}</span><span class="cost">${c.c}</span>${o.count != null ? `<span class="count">${o.count}</span>` : ''}<span class="bd"><b>${c.n}</b>${full ? `<span class="tx">${textOf(id)}</span>` : (o.w || 100) >= 84 ? chips(id) : ''}</span></button>`;
+  }
+  const dot = (i, name) => `<span class="dot" style="background:${COLORS[i % 6]}">${esc((name || '?').trim()[0] || '?').toUpperCase()}</span>`;
+  let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 2600); }
+  function sheet(html) { const e = $('#sheet'); if (!html) { e.hidden = true; e.innerHTML = ''; return; } e.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`; e.hidden = false; const b = e.querySelector('button,input'); b && b.focus({ preventScroll: true }); }
+  const sheetHead = t => `<div class="head"><h2>${t}</h2><button class="icb" data-a="close" aria-label="Close">${I('x')}</button></div>`;
+  const me = () => { let m = load('me'); if (!m || !/^[0-9a-f]{16}$/.test(m.id)) { m = { id: Net.id(), name: '' }; save('me', m); } return m; };
+
+  // ---- menus -----------------------------------------------------------------
+  const go = v => { view = v; sel = null; picks = []; render(); };
+  function home() {
+    const loc = load('local'), on = load('online');
+    return `<div class="menu home">${Art.scene()}<div class="in"><h1>${GAME_NAME}</h1><p>Build a crew, work the tides and light more of the coast than your friends.</p>${Net.inClaude() ? "<claude-share></claude-share>" : ""}</div>
+      <div class="in acts">${loc && !loc.s.over ? `<button class="btn sun" data-a="resume">Continue your game</button>` : ''}${on ? `<button class="btn sun" data-a="rejoin">Back to table ${esc(on.code)}</button>` : ''}
+      <button class="btn go" data-a="setup">Play on this device</button><button class="btn" data-a="online">Play online with friends</button><button class="btn ghost" style="color:#fff" data-a="help">How to play</button></div></div>`;
+  }
+  let S = load('setup') || { seats: [{ name: '', bot: false }, { name: '', bot: false }], market: E.PRESETS[0].m, preset: 0 };
+  S.market = (S.market || []).filter(id => E.CREW.includes(id)); if (S.market.length !== 10) { S.market = E.PRESETS[0].m; S.preset = 0; }
+  const botName = seats => BOTS.find(n => !seats.some(x => x.name === n)) || 'Crew';
+  function marketPicker(m, preset, can = true) {
+    return `<h3>Market cards</h3>${can ? `<div class="pills">${E.PRESETS.map((p, i) => `<button class="pill${preset === i ? ' on' : ''}" data-a="preset" data-i="${i}">${p.n}</button>`).join('')}<button class="pill${preset === -1 ? ' on' : ''}" data-a="mix">Random mix</button></div><p class="note">${preset >= 0 ? E.PRESETS[preset].d + '. ' : ''}Tap a card to read it or swap it.</p>` : ''}
+      <div class="mix">${m.map(id => card(id, { w: mixW(), attr: `data-a="mixcard" data-id="${id}"` })).join('')}</div>`;
+  }
+  const mixW = () => { const w = Math.min(innerWidth, 46 * rem()) - 2.2 * rem() - 1.6 * rem() - 4; const n = innerWidth <= 330 ? 3 : 5; return Math.floor((w - (n - 1) * .4 * rem()) / n); };
+  const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+  function setup() {
+    return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><div class="head"><h2>Who’s playing?</h2><button class="icb" data-a="home" aria-label="Back">${I('x')}</button></div>
+      <p class="note">People take turns on this device. Hands stay covered while you pass it on.</p>
+      ${S.seats.map((p, i) => `<div class="seat">${dot(i, p.bot ? p.name : p.name || String(i + 1))}${p.bot ? `<span style="flex:1;font-weight:600">${esc(p.name)} <span class="note">(computer)</span></span>` : `<input id="seat${i}" data-seat="${i}" maxlength="14" placeholder="Player ${i + 1}" value="${esc(p.name)}" aria-label="Name of player ${i + 1}" autocomplete="off">`}<button class="icb" data-a="unseat" data-i="${i}" aria-label="Remove" ${S.seats.length < 3 && !p.bot ? 'disabled style="opacity:.25"' : ''}>${I('x')}</button></div>`).join('')}
+      <div class="pills">${S.seats.length < 6 ? `<button class="pill" data-a="addp">Add a person</button><button class="pill" data-a="addb">Add a computer crew</button>` : ''}</div>
+      ${marketPicker(S.market, S.preset)}
+      <div class="foot"><button class="btn go" data-a="start">Start the game</button></div></div></div></div>`;
+  }
+  function online() {
+    const h = Net.clean(location.hash), c = h.length === 8 ? h : '';
+    return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><div class="head"><h2>${c ? 'Join the table' : 'Play online'}</h2><button class="icb" data-a="home" aria-label="Back">${I('x')}</button></div>
+      ${Net.inClaude() ? '<p class="note">On this page, friends need to be signed in to Claude and invited to edit it.</p>' : ''}
+      <h3>Your name</h3><input id="myname" maxlength="14" value="${esc(me().name)}" placeholder="What should friends see?" autocomplete="nickname">
+      <h3>Game code</h3><form id="joinf" class="seat"><input id="code" maxlength="12" value="${esc(c)}" placeholder="8 letters and numbers" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Game code"><button class="btn ${c ? 'go' : ''}" data-a="join">Join</button></form>
+      <p class="err" id="oerr" role="alert"></p>
+      ${c ? '' : `<h3>No code yet?</h3><button class="btn go" style="width:100%" data-a="create">Start a new table</button>`}</div></div></div>`;
+  }
+  const people = () => Object.values(table.p).filter(p => !p.left).sort((a, b) => a.t - b.t).slice(0, 6);
+  const link = () => Net.inClaude() ? '' : location.href.split('#')[0] + '#' + table.code;
+  function lobby() {
+    const g = table.g, host = g && g.host === me().id, ps = people(), n = ps.length + (g ? g.bots : 0);
+    return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><div class="head"><h2>Your table</h2><button class="icb" data-a="leave" aria-label="Leave">${I('x')}</button></div>
+      <p>Friends join with ${link() ? 'the link, or with' : ''} this code:</p><div class="code">${esc(table.code)}</div>
+      <div class="pills">${link() ? `<button class="pill on" data-a="share">${navigator.share ? 'Send the link' : 'Copy the link'}</button>` : `<button class="pill on" data-a="copycode">Copy the code</button>`}</div>
+      <h3>At the table</h3>${g ? '' : `<p>${table.up ? 'Looking for the table…' : 'Connecting…'}</p><p class="note">If this takes long, check the code and that the person who made the table has it open.</p>`}
+      ${ps.map((p, i) => `<div class="seat">${dot(i, p.name)}<b>${esc(p.name)}</b>${p.id === me().id ? '<span class="note">you</span>' : ''}</div>`).join('')}
+      ${g ? Array.from({ length: Math.min(g.bots, 6 - ps.length) }, (_, i) => `<div class="seat">${dot(ps.length + i, BOTS[i])}<span style="flex:1">${BOTS[i]} <span class="note">(computer)</span></span></div>`).join('') : ''}
+      ${host ? `<div class="pills"><button class="pill" data-a="bots" data-n="1" ${n >= 6 ? 'disabled' : ''}>Add a computer crew</button>${g.bots ? '<button class="pill" data-a="bots" data-n="-1">Remove one</button>' : ''}</div>` : ''}
+      ${g ? marketPicker(g.market, g.preset, host) : ''}
+      <div class="foot">${host ? `<button class="btn go" data-a="ostart" ${n < 2 ? 'disabled' : ''}>${n < 2 ? 'Waiting for a friend' : `Start with ${n} crews`}</button>` : g ? '<p><b>Waiting for the host to start.</b></p>' : ''}</div></div></div></div>`;
+  }
+
+  // ---- game screen -------------------------------------------------------------
+  const humans = s => s.pl.filter(p => !p.bot).length;
+  const viewer = () => { const s = G.s; if (G.mode === 'online') return s.pl.findIndex(p => p.id === G.seat); return humans(s) === 1 ? s.pl.findIndex(p => !p.bot) : s.turn; };
+  const myTurn = () => !G.s.over && viewer() === G.s.turn && !G.s.pl[G.s.turn].bot;
+  const reach = s => s.t.coins + E.handCoins(s);
+  const buyable = (s, id) => !s.ask && s.t.hauls > 0 && s.pile[id] > 0 && reach(s) >= C[id].c;
+  function logLines(n = 60) {
+    const s = G.s; let rd = 0, out = [];
+    for (const l of s.log) { if (l.r !== rd) { rd = l.r; out.push(`<div class="line rd">Round ${rd}</div>`); } out.push(`<div class="line"><b style="color:${COLORS[l.p % 6]}">${esc(s.pl[l.p].name)}</b> ${esc(l.t)}</div>`); }
+    return out.slice(-n).join('') || '<p class="note">Nothing has happened yet.</p>';
+  }
+  function recap(v) {   // what the others did since this player's last turn
+    const s = G.s, from = s.turns - s.pl.length, by = {};
+    for (const l of s.log) if (l.n > from && (l.n < s.turns || l.p !== s.turn) && (l.p !== v || /^(loses|takes a Tangle|is safe)/.test(l.t))) (by[l.p] = by[l.p] || []).push(l.t);
+    return Object.entries(by).map(([p, t]) => [+p, t]);
+  }
+  function feed() {
+    const s = G.s, v = viewer();
+    if (!myTurn()) { const l = s.log.filter(x => x.n === s.turns).slice(-2); return l.length ? l.map(x => `${esc(s.pl[x.p].name)} ${esc(x.t)}`).join(' · ') : `${esc(s.pl[s.turn].name)} is thinking`; }
+    const own = s.log.filter(x => x.n === s.turns).slice(-2); if (own.length) return own.map(x => `${x.p === v ? 'You' : esc(s.pl[x.p].name)}: ${esc(x.t)}`).join(' · ');
+    const r = recap(v).map(([p, t]) => `${p === v ? 'You' : esc(s.pl[p].name)}: ${esc(t.filter(x => /buys|loses|takes|Light/.test(x)).join(', ') || t[t.length - 1])}`); return r.join(' · ') || 'Your turn. Play cards, then buy one.';
+  }
+  function layout() {
+    const W = app.clientWidth - (parseFloat(getComputedStyle(app).paddingLeft) + parseFloat(getComputedStyle(app).paddingRight)), H = app.clientHeight - (parseFloat(getComputedStyle(app).paddingTop) + parseFloat(getComputedStyle(app).paddingBottom)), r = rem();
+    const mode = W > H * 1.15 && H < 31 * r ? 'short' : W >= 56 * r && W > H * 1.05 ? 'wide' : 'portrait';
+    return { W, H, r, mode };
+  }
+  // the largest card width that shows n cards of this shape in a box without scrolling
+  function fit(W, H, n, ratio, gap, min, max) {
+    let best = 0, cols = 1;
+    for (let c = 1; c <= n; c++) { const rows = Math.ceil(n / c), w = Math.min((W - gap * (c - 1)) / c, ((H - gap * (rows - 1)) / rows) / ratio, max); if (w > best + .5) { best = w; cols = c; } }
+    if (best >= min * .87) return { w: Math.floor(best), cols, scroll: false };
+    cols = Math.max(1, Math.floor((W + gap) / (min + gap))); return { w: Math.floor(Math.min(max, (W - gap * (cols - 1)) / cols)), cols, scroll: true };
+  }
+  const TILE = 1.16;
+  function game() {
+    const s = G.s, v = viewer(), mine = myTurn(), L = layout(), hand = v >= 0 ? s.pl[v].hand : [], a = mine ? s.ask : null, t = s.t;
+    const ordered = [...s.order.slice(7), ...s.order.slice(0, 7)];
+    const active = s.pl[s.turn], td = E.tide(s);
+    const handH = L.mode === 'short' ? 0 : L.mode === 'wide' ? Math.min(L.H * .27, 26 * L.r) : Math.min(L.H * .25, L.W * .5, 22 * L.r);
+    const hw = Math.round(Math.max(L.H < 26 * L.r ? 58 : 76, (handH - 20) / 1.36));
+    let act;
+    if (a) {
+      const n = picks.length, ok = a.type === 'hand' && n >= a.min && n <= a.max;
+      act = `<div class="ask">${esc(a.text)}</div>${a.type === 'hand' ? `<button class="btn go" data-a="confirm" ${ok ? '' : 'disabled'}>${n ? `${a.verb}${a.max > 1 ? ' ' + n : ''}` : a.min ? 'Choose' : a.then === 'cycle' ? 'Discard none' : 'Skip'}</button>` : ''}${hist.length ? `<button class="icb" data-a="undo" aria-label="Undo">${I('undo')}</button>` : ''}`;
+    } else {
+      const hc = mine ? E.handCoins(s) : 0;
+      act = `<div class="res" title="Orders, hauls and coins"><span class="${t.orders ? '' : 'zero'}">${I('order')} ${t.orders}<small> ${t.orders === 1 ? 'order' : 'orders'}</small></span><span class="${t.hauls ? '' : 'zero'}">${I('haul')} ${t.hauls}<small> ${t.hauls === 1 ? 'haul' : 'hauls'}</small></span><span class="${t.coins ? '' : 'zero'}">${I('coin')} ${t.coins}</span></div>`
+        + (mine ? `${hist.length ? `<button class="icb" data-a="undo" aria-label="Undo">${I('undo')}</button>` : ''}${hc ? `<button class="btn sun" data-a="catch" aria-label="Play all catch for ${hc} coins">${I('coin')} +${hc}</button>` : ''}<button class="btn go" data-a="end">${endArmed ? 'End without buying' : 'End turn'}</button>`
+          : `<div style="font-weight:600;line-height:1.15;text-align:right">${v < 0 ? 'Watching ' : 'Waiting for '}${esc(active.name)}</div>`);
+    }
+    const handCards = hand.map((id, i) => {
+      const cls = []; if (a) { if (a.type === 'hand') { const can = !a.only || a.only.includes(i); if (picks.includes(i)) cls.push('sel'); else if (can) cls.push('can'); else cls.push('dim'); } }
+      else if (mine) { if (sel && sel.z === 'hand' && sel.i === i) cls.push('sel'); else if (E.canPlay(s, i) && C[id].k === 'crew') cls.push('can'); else if (C[id].k === 'crew') cls.push('dim'); }
+      return [id, cls, `data-a="hand" data-i="${i}" data-id="${id}"`];
+    });
+    app.innerHTML = `<div class="game ${L.mode}${L.mode === 'wide' || L.W > 34 * L.r && L.mode !== 'short' ? '' : ' slim'}${L.H < 26 * L.r ? ' low' : ''}"><div class="water ${td}"></div>
+      <div class="top"><button class="icb" data-a="menu" aria-label="Menu">${I('menu')}</button><button class="tide" data-a="tide">${I(td)}<span>${E.TIDE_NAME[td]}<small>Round ${s.round}${s.last ? ', the last' : `, then ${E.TIDE_NAME[E.nextTide(s)].split(' ')[0].toLowerCase()}`}</small></span></button>
+        <div class="mates">${s.pl.map((p, i) => i === v && G.mode === 'local' && humans(s) > 1 && s.pl.length > 3 ? '' : `<span class="mate${i === s.turn ? ' on' : ''}">${dot(i, p.name)}<span>${i === v ? 'You' : esc(p.name)}<small>${E.owned(p).length} cards${p.light ? ` · ${p.light} Light` : ''}</small></span></span>`).join('')}</div></div>
+      <button class="feed" data-a="log">${feed()}</button>
+      <div class="market"></div>
+      <div class="played" style="min-height:${Math.round(Math.max(34, Math.min(64, L.H * .05)) * .7 + 6)}px">${active.play.slice(-24).map(id => card(id, { w: Math.round(Math.max(34, Math.min(64, L.H * .05))), attr: `data-a="info" data-id="${id}"` })).join('')}</div>
+      <div class="bar">${act}</div><div class="hand"></div>
+      <aside class="side"><h3>Ship’s log</h3>${logLines(40)}</aside></div>`;
+    const M = app.querySelector('.market'), Hn = app.querySelector('.hand');
+    const box = e => { const c = getComputedStyle(e); return [e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), e.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)]; };
+    // hand first: its height decides how much room the market gets
+    if (L.mode === 'short') { const [w, h] = box(Hn), f = fit(w, h, Math.max(hand.length, 4), 1.36, 6, 62, 190); Hn.innerHTML = handCards.map(([id, cls, attr]) => card(id, { w: f.w, tall: 1, live: 1, cls, attr })).join(''); }
+    else {
+      const [w] = box(Hn), n = hand.length, step = n > 1 ? Math.max(Math.min(hw + 6, (w - hw) / (n - 1)), Math.min(46, hw * .5)) : hw;
+      Hn.style.setProperty('--ov', Math.floor(step - hw) + 'px'); Hn.style.minHeight = Math.round(hw * 1.36 + 22) + 'px';
+      Hn.innerHTML = handCards.map(([id, cls, attr]) => card(id, { w: hw, tall: 1, live: 1, cls, attr })).join('');
+    }
+    const key = s.turns + ':' + hand.length; if (lastHand && +lastHand.split(':')[1] < hand.length || lastHand.split(':')[0] !== String(s.turns)) { const from = lastHand.split(':')[0] === String(s.turns) ? +lastHand.split(':')[1] : 0; [...Hn.children].forEach((e, i) => { if (i >= from) { e.classList.add('new'); e.style.animationDelay = (i - from) * 45 + 'ms'; } }); } lastHand = key;
+    const [mw, mh] = box(M), f = fit(mw, mh, ordered.length, TILE, 6, 66, 16.5 * L.r);
+    M.style.gridTemplateColumns = `repeat(${f.cols},${f.w}px)`; M.classList.toggle('scroll', f.scroll);
+    M.innerHTML = ordered.map(id => {
+      const cls = [], n = s.pile[id]; if (!n) cls.push('out');
+      if (sel && sel.z === 'market' && sel.id === id) cls.push('sel');
+      else if (a) { if (a.type === 'market' && a.ids.includes(id)) cls.push('can'); else cls.push('dim'); }
+      else if (mine && id !== 'weed' && buyable(s, id)) { if (C[id].c > 0) cls.push('can'); } else cls.push('dim');
+      if (G.pop === id) cls.push('pop');
+      return card(id, { w: f.w, count: n, live: 1, cls, attr: `data-a="market" data-id="${id}"` }).replace('style="', `style="height:${Math.floor(f.w * TILE)}px;`);
+    }).join('');
+    M.scrollTop = G.scroll || 0; M.onscroll = () => { G.scroll = M.scrollTop; }; G.pop = null;
+    app.firstElementChild.insertAdjacentHTML('beforeend', peek(a, mine));
+    const pk = $('#peek'); if (pk) {
+      const bar = app.querySelector('.bar').getBoundingClientRect(), g = app.firstElementChild.getBoundingClientRect();
+      if (sel && sel.z === 'market') { if (L.mode === 'short') { pk.style.left = '55%'; pk.style.bottom = '.5rem'; } else pk.style.bottom = '.5rem'; }
+      else if (L.mode === 'short') { pk.style.right = '47%'; pk.style.bottom = '.5rem'; }
+      else { pk.style.bottom = g.bottom - bar.top + 6 + 'px'; if (L.mode === 'wide') pk.style.right = app.querySelector('.side').offsetWidth + 10 + 'px'; }
+    }
+    if (mine && lastTurnSeen !== s.turns) { lastTurnSeen = s.turns; if (G.mode === 'online' || humans(s) === 1) { app.firstElementChild.insertAdjacentHTML('beforeend', '<div class="turn"><b>Your turn</b></div>'); try { G.mode === 'online' && navigator.vibrate && navigator.vibrate(60); } catch (e) { } } }
+  }
+  function peek(a, mine) {
+    const s = G.s;
+    if (a && a.type === 'choice') return `<div id="peek" class="stack"><div class="p">${esc(a.text)}</div><div class="opts">${a.options.map((o, i) => `<button class="optb${picks.includes(i) ? ' on' : ''}" data-a="opt" data-i="${i}">${a.icons ? I(a.icons[i]) + ' ' : ''}${esc(o)}</button>`).join('')}</div>${a.max > 1 ? `<button class="btn go" data-a="confirm" ${picks.length === a.max ? '' : 'disabled'}>Confirm</button>` : ''}</div>`;
+    if (a && a.type === 'pick') { const w = Math.max(74, Math.min(130, layout().W * .2)); return `<div id="peek" class="stack"><div class="p">${esc(a.text)}</div><div class="opts">${a.cards.map((id, i) => card(id, { w, cls: picks.includes(i) ? ['sel'] : [], attr: `data-a="pick" data-i="${i}" data-id="${id}"` })).join('')}</div><button class="btn go" data-a="confirm" ${picks.length >= a.min && picks.length <= a.max ? '' : 'disabled'}>Take ${a.max > 1 ? picks.length : 'it'}</button></div>`; }
+    if (!sel) return '';
+    const id = sel.z === 'hand' ? s.pl[viewer()].hand[sel.i] : sel.id; if (!id) return '';
+    let b = '', why = '';
+    if (sel.z === 'hand') { if (mine && !a && E.canPlay(s, sel.i)) b = `<button class="btn go" data-a="play">Play</button>`; else if (mine && !a) why = C[id].k === 'crew' ? 'No orders left this turn.' : 'This card can’t be played. It counts at the end.'; }
+    else if (mine && a) { if (a.type === 'market' && a.ids.includes(id)) b = `<button class="btn go" data-a="taken">Take it</button>`; }
+    else if (mine) { if (buyable(s, id)) b = `<button class="btn go" data-a="buy">Buy for ${C[id].c}</button>`; else why = whyNot(s, id); }
+    return `<div id="peek"><div class="mini">${Art.card(id)}</div><div class="txt"><h3>${C[id].n}</h3><div class="meta">${meta(id)}</div>${textOf(id)}${why ? `<div class="note">${why}</div>` : ''}<div class="btns">${b}<button class="btn" data-a="unsel">Close</button></div></div></div>`;
+  }
+  const whyNot = (s, id) => !s.pile[id] ? 'None left.' : !s.t.hauls ? 'No hauls left this turn.' : `You need ${C[id].c - reach(s)} more ${C[id].c - reach(s) === 1 ? 'coin' : 'coins'}.`;
+  function cover() {
+    const s = G.s, p = s.pl[s.turn], r = recap(s.turn);
+    return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel" style="max-width:32rem"><p style="margin:0">Pass the device to</p><h2 style="font-size:2.4rem;color:${COLORS[s.turn % 6]}">${esc(p.name)}</h2>
+      ${r.length ? `<h3>Since your last turn</h3>${r.map(([i, t]) => `<div class="line"><b style="color:${COLORS[i % 6]}">${i === s.turn ? 'You' : esc(s.pl[i].name)}</b> ${esc(t.join(', '))}</div>`).join('')}` : ''}
+      <div class="foot"><button class="btn go" data-a="uncover">Show my hand</button></div></div></div></div>`;
+  }
+  function end() {
+    const s = G.s, r = s.result, v = G.mode === 'online' || humans(s) === 1 ? viewer() : -1, w = r.filter(x => x.place === 1);
+    return `<div class="menu">${Art.scene()}<div class="wrap"><div class="panel"><h2>${w.length > 1 ? 'A shared win' : w[0].i === v ? 'You win!' : esc(s.pl[w[0].i].name) + ' wins!'}</h2>
+      ${r.map(x => { const p = s.pl[x.i], n = {}; E.owned(p).forEach(id => { if (C[id].k === 'beacon' || C[id].k === 'weed') n[id] = (n[id] || 0) + 1; }); return `<div class="score${x.place === 1 ? ' win' : ''}">${dot(x.i, p.name)}<b style="font-size:1.15rem">${esc(p.name)}</b><span class="big">${I('light')} ${x.light}</span><small>${Object.entries(n).map(([id, k]) => `${k} × ${C[id].n}`).concat(p.light ? [`${p.light} from play`] : []).join(', ') || 'No beacons'} · ${x.cards} cards</small></div>`; }).join('')}
+      <p class="note">Ties go to the smaller deck.</p>
+      <div class="foot"><button class="btn go" data-a="again">${G.mode === 'online' ? 'Back to the table for another' : 'Play again'}</button><button class="btn" data-a="quit">Main menu</button></div></div></div></div>`;
+  }
+
+  function render() {
+    document.documentElement.style.fontSize = Math.max(innerWidth < 330 || innerHeight < 330 ? 14 : 16, 16 * Math.min(innerWidth / 1440, innerHeight / 900)) + 'px';
+    const f = document.activeElement, fk = f && f.dataset && f.dataset.a ? `[data-a="${f.dataset.a}"]${f.dataset.i ? `[data-i="${f.dataset.i}"]` : ''}${f.dataset.id ? `[data-id="${f.dataset.id}"]` : ''}` : f && f.id && f.tagName === 'INPUT' ? '#' + f.id : null, val = f && f.tagName === 'INPUT' ? f.value : null;
+    const top = app.firstElementChild ? app.firstElementChild.scrollTop : 0, was = app.dataset.v;
+    if (view === 'game') game(); else app.innerHTML = { home, setup, online, lobby, cover, end }[view]();
+    app.dataset.v = view; if (was === view && view !== 'game') app.firstElementChild.scrollTop = top;
+    const sc = $('#scene'); if (sc && innerWidth / innerHeight < .95) sc.setAttribute('viewBox', '600 0 480 900');
+    $('#tip').hidden = true;
+    if (fk && was === view) { const e = app.querySelector(fk); if (e) { e.focus({ preventScroll: true }); if (val !== null) e.value = val; } }
+  }
+
+  // ---- changing the game -------------------------------------------------------
+  const secret = s => JSON.stringify([s.rng, s.turns, s.pl.map(p => p.deck), s.ask && s.ask.type === 'pick']);
+  function commit(n) { G.s = n; if (G.mode === 'local') { save('local', { s: n }); save('active', !n.over); } else { table.g = { ...table.g, v: table.g.v + 1, w: me().id, s: n }; put('g', table.g); } }
+  function put(k, d) { return table.net.put(k, d).catch(e => toast(e && e.code === 'invalid_argument' ? 'This page is view-only for you, so your move wasn’t shared.' : 'Couldn’t reach the table. Your move may not have been sent.')); }
+  function move(x) {
+    const s = G.s; let n = E.act(s, x); if (!n) return false;
+    if (x.a === 'buy') G.pop = x.id;
+    if (secret(n) === secret(s)) hist.push(s); else hist = [];
+    sel = null; picks = []; endArmed = false; $('#tip').hidden = true;
+    const passed = n.turns !== s.turns || n.over;
+    if (passed) { hist = []; G.scroll = 0; n = E.runBots(n); }
+    commit(n); settle(passed); return true;
+  }
+  function settle(passed) {
+    if (G.s.over) return go('end');
+    if (passed && G.mode === 'local' && humans(G.s) > 1) return go('cover');
+    view = 'game'; render();
+  }
+  function buy(id) { if (E.canBuy(G.s, id)) return move({ a: 'buy', id }); const n = E.act(G.s, { a: 'catch' }); if (n && E.canBuy(n, id)) { const h = hist.concat(G.s); G.s = n; move({ a: 'buy', id }); hist = h; render(); return true; } toast(whyNot(G.s, id)); return false; }
+  function begin(players, market) {
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0] | 0;
+    return E.runBots(E.create({ players, market, seed }));
+  }
+  const reset = () => { hist = []; sel = null; picks = []; endArmed = false; lastHand = ''; lastTurnSeen = -1; };
+  function startLocal() {
+    save('setup', S); reset(); const used = [];
+    const players = S.seats.map((p, i) => { let n = p.name.trim() || `Player ${i + 1}`; while (used.includes(n)) n += ' 2'; used.push(n); return { id: String(i), name: n, bot: p.bot }; });
+    G = { mode: 'local', s: begin(players, S.market) }; commit(G.s); settle(true);
+  }
+
+  // ---- online tables -------------------------------------------------------------
+  const oerr = e => ({ signin: 'Sign in to Claude to play online from this page.', readonly: 'You can look at this page but not play online on it. Ask its owner to invite you as an editor.', insecure: 'Online play needs a secure (https) address.' }[e.message] || 'Couldn’t connect. Check your internet and try again.');
+  async function sit(code, create) {
+    const m = me(); if (table) leave(false);
+    const T = table = { code, g: null, p: {}, up: false, net: null };
+    const on = (k, d) => {
+      if (table !== T || !d || typeof d !== 'object') return;
+      if (k === 'g') { if (!d.market || !Array.isArray(d.market)) return; const old = T.g; T.g = d; if (d.s) incoming(old); else if (view === 'lobby' || view === 'end' || view === 'game') { G = null; reset(); go('lobby'); } }
+      else { T.p[k.slice(2)] = { ...d, id: k.slice(2), name: String(d.name || 'Friend').slice(0, 14) }; if (view === 'lobby') render(); }
+    };
+    T.net = await Net.open(code, on, up => { if (table !== T) return; const was = T.up; T.up = up; if (view === 'lobby') render(); else if (view === 'game' && was && !up) toast('Connection lost. Trying again…'); else if (view === 'game' && !was && up && T.told) toast('Connected again.'); T.told = true; });
+    if (table !== T) return T.net.stop();
+    save('online', { code }); try { history.replaceState(null, '', '#' + code); } catch (e) { location.hash = code; }
+    const seat = { v: Date.now(), t: Date.now(), name: m.name }; T.p[m.id] = { ...seat, id: m.id };
+    if (create) { T.g = { v: 1, w: m.id, host: m.id, market: S.market, preset: S.preset, bots: 0 }; put('g', T.g); }
+    if (T.g && T.g.s) incoming(null); else go('lobby');
+    put('p-' + m.id, seat);
+  }
+  function incoming(old) {
+    const s = table.g.s, seat = load('seat.' + table.code) || me().id;
+    const fresh = !G || G.mode !== 'online' || !old || !old.s;
+    if (fresh) { reset(); G = { mode: 'online', s, seat }; if (!s.over && !s.pl.some(p => p.id === seat)) askSeat(); }
+    else { if (G.s.turns !== s.turns) reset(); else { hist = []; picks = []; sel = null; } G.s = s; }
+    settle(false);
+  }
+  function askSeat() { const s = table.g.s; sheet(`${sheetHead('Which crew are you?')}<p>This game has already started. If you were in it on another device, pick your crew. Otherwise you can watch.</p><div class="list">${s.pl.map((p, i) => p.bot ? '' : `<button class="btn" data-a="claim" data-id="${esc(p.id)}">${dot(i, p.name)} ${esc(p.name)}</button>`).join('')}</div><button class="btn ghost" data-a="close">Just watch</button>`); }
+  function lobbyChange(ch) { table.g = { ...table.g, ...ch, v: table.g.v + 1, w: me().id }; put('g', table.g); render(); }
+  function leave(forget = true) { if (!table) return; const m = me(); if (forget) { if (table.net && table.g && !table.g.s) { const T = table; T.net.put('p-' + m.id, { v: Date.now(), t: 0, name: m.name, left: true }).catch(() => { }).then(() => setTimeout(() => T.net.stop(), 400)); } else table.net && table.net.stop(); save('online', null); } else table.net && table.net.stop(); table = null; G = null; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+  async function enter(code, create) {
+    const name = ($('#myname') ? $('#myname').value : me().name).trim().slice(0, 14);
+    const err = t => { const e = $('#oerr'); if (e) e.textContent = t; else toast(t); };
+    if (!name) { err('Add your name first.'); $('#myname') && $('#myname').focus(); return; }
+    if (code.length !== 8) return err('Game codes have 8 letters and numbers.');
+    save('me', { ...me(), name }); err('Connecting…');
+    try { await sit(code, create); } catch (e) { table = null; if (view !== 'online') go('online'); err(oerr(e)); }
+  }
+
+  // ---- help and menus -------------------------------------------------------------
+  const gallery = ids => `<div class="gal">${ids.map(id => `<div class="gi"><div class="mini">${Art.card(id)}</div><div><b>${C[id].n}</b><div class="meta">${meta(id)}</div>${textOf(id)}</div></div>`).join('')}</div>`;
+  const help = () => sheet(`${sheetHead('How to play')}
+    <p>You each start with the same 10 cards. Buy better ones, draw them again later, and own the most <b>Light</b> when the game ends.</p>
+    <h3>Your turn</h3><p>You have 5 cards, 1 order and 1 haul. Do these in any order, as often as you can:</p>
+    <p>${I('order')} <b>Orders</b> let you play crew cards for their effects.<br>${I('coin')} <b>Catch</b> cards are free to play and give coins.<br>${I('haul')} <b>Hauls</b> let you buy a card from the market. It goes to your discard pile.</p>
+    <p>End your turn and everything you played or held is discarded, then you draw 5 new cards. When your deck runs out, your discard pile is shuffled into a new one.</p>
+    <h3>The tide</h3><p>It moves every round: low, rising, high, then low again. Many cards do more at one tide, so plan ahead. A red dot marks cards that get their bonus now.</p>
+    <h3>Words to know</h3><p><b>Sink</b>: remove a card from the game. Sinking weak cards makes your deck better.<br><b>Beacons</b> give Light at the end but do nothing in your hand, so don’t buy them too early.<br><b>Trouble</b> cards bother every other crew. A Foghorn in hand keeps you safe.</p>
+    <h3>The end</h3><p>When the Great Towers run out, or any 3 piles do (4 with 5 or 6 players), the round is finished so everyone gets the same number of turns. Most Light wins.</p>
+    <h3>All cards</h3>${gallery([...E.BASE, 'deckhand', ...E.sortMarket(E.CREW)])}`);
+  function menu() {
+    const s = G.s, away = G.mode === 'online' && !s.over && !myTurn() && viewer() >= 0;
+    sheet(`${sheetHead(GAME_NAME)}<div class="list"><button class="btn" data-a="mycards">My cards</button><button class="btn" data-a="cards">Cards in this game</button><button class="btn" data-a="log">Ship’s log</button><button class="btn" data-a="help">How to play</button>
+      ${G.mode === 'online' ? `<button class="btn" data-a="${link() ? 'share' : 'copycode'}">Invite or rejoin: ${esc(table.code)}</button>` : ''}${away ? `<button class="btn" data-a="standin">Let the computer play ${esc(s.pl[s.turn].name)}’s turn</button>` : ''}
+      <button class="btn" data-a="quit">${G.mode === 'online' ? 'Leave the table' : 'Main menu (your game is saved)'}</button></div>`);
+  }
+  function mycards() {
+    const p = G.s.pl[viewer()]; if (!p) return; const n = a => { const m = {}; a.forEach(id => m[id] = (m[id] || 0) + 1); return Object.entries(m).sort((x, y) => C[y[0]].c - C[x[0]].c).map(([id, k]) => `<div class="line"><b>${k}</b> × ${C[id].n}</div>`).join('') || '<p class="note">None</p>'; };
+    sheet(`${sheetHead('My cards')}<p>${E.owned(p).length} cards worth ${E.lightOf(p)} Light so far. ${p.deck.length} are waiting in your deck.</p><h3>Everything you own</h3>${n(E.owned(p))}<h3>In your discard pile</h3>${n(p.disc)}`);
+  }
+  async function copy(t, msg) { try { await navigator.clipboard.writeText(t); toast(msg); } catch (e) { toast(t); } }
+  async function share() { const url = link(); if (navigator.share) { try { return await navigator.share({ title: GAME_NAME, text: `Join my ${GAME_NAME} table. The code is ${table.code}.`, url }); } catch (e) { if (e.name === 'AbortError') return; } } copy(url, 'Link copied.'); }
+
+  // ---- input -----------------------------------------------------------------------
+  const toggle = (i, max) => { if (picks.includes(i)) picks = picks.filter(x => x !== i); else if (max === 1) picks = [i]; else if (picks.length < max) picks.push(i); };
+  const mk = () => view === 'lobby' ? { m: table.g.market, set: (market, preset) => lobbyChange({ market, preset }) } : { m: S.market, set: (market, preset) => { S.market = market; S.preset = preset; save('setup', S); render(); } };
+  const on = {
+    home: () => go('home'), setup: () => go('setup'), online: () => go('online'), help, close: () => sheet(),
+    resume: () => { const l = load('local'); reset(); save('active', true); G = { mode: 'local', s: l.s }; settle(true); },
+    rejoin: () => enter(load('online').code), create: () => enter(Net.code(), true), join: () => enter(Net.clean($('#code').value)),
+    addp: () => { S.seats.push({ name: '', bot: false }); render(); }, addb: () => { S.seats.push({ name: botName(S.seats), bot: true }); render(); },
+    unseat: d => { if (S.seats.length > 2) S.seats.splice(d.i, 1); else S.seats[d.i] = { name: '', bot: false }; if (S.seats.every(x => x.bot)) S.seats[0] = { name: '', bot: false }; render(); },
+    preset: d => mk().set(E.PRESETS[d.i].m, +d.i), mix: () => mk().set(E.randomMarket(), -1),
+    mixcard: d => { const can = view !== 'lobby' || table.g.host === me().id; sheet(`${sheetHead(C[d.id].n)}<div class="gi" style="font-size:1.05rem"><div class="mini" style="width:9rem">${Art.card(d.id)}</div><div><div class="meta">${meta(d.id)}</div>${textOf(d.id)}</div></div>${can ? `<div class="foot"><button class="btn go" data-a="swap" data-id="${d.id}">Swap for a random card</button></div><h3>Or choose one</h3><div class="pills">${E.sortMarket(E.CREW.filter(id => !mk().m.includes(id))).map(id => `<button class="pill" data-a="swap" data-id="${d.id}" data-to="${id}">${C[id].n} (${C[id].c})</button>`).join('')}</div>` : ''}`); },
+    swap: d => { const { m, set } = mk(), rest = E.CREW.filter(id => !m.includes(id)); sheet(); set(E.sortMarket(m.map(id => id === d.id ? d.to || rest[Math.floor(Math.random() * rest.length)] : id)), -1); },
+    start: startLocal, uncover: () => go('game'),
+    leave: () => { leave(); go('home'); }, share, copycode: () => copy(table.code, 'Code copied.'), bots: d => lobbyChange({ bots: Math.max(0, table.g.bots + +d.n) }),
+    ostart: () => { const ps = people(); const pl = ps.map(p => ({ id: p.id, name: p.name })); for (let i = 0; i < table.g.bots && pl.length < 6; i++) pl.push({ id: 'bot' + i, name: BOTS[i], bot: true }); if (pl.length < 2) return; reset(); G = { mode: 'online', s: begin(pl, table.g.market), seat: me().id }; commit(G.s); settle(false); },
+    claim: d => { save('seat.' + table.code, d.id); G.seat = d.id; sheet(); reset(); render(); },
+    standin: () => { if (myTurn() || G.s.over) return sheet(); sheet(); commit(E.runBots(E.botTurn(G.s))); reset(); settle(false); },
+    menu, mycards, cards: () => sheet(`${sheetHead('Cards in this game')}${gallery(G.s.order.slice(7).concat(G.s.order.slice(0, 7), 'deckhand'))}`), log: () => sheet(`${sheetHead('Ship’s log')}${logLines(90)}`),
+    tide: () => toast(`Tides go low, rising, high. Next round: ${E.TIDE_NAME[E.nextTide(G.s)].toLowerCase()}.`),
+    quit: () => { sheet(); if (G && G.mode === 'online') { const over = G.s.over; const t = table.code; leave(over); if (!over) save('online', { code: t }); } else { save('active', null); if (G && G.s.over) save('local', null); } G = null; go('home'); },
+    again: () => { if (G.mode === 'online') { if (table.g.s) { G = null; table.g = { v: table.g.v + 1, w: me().id, host: me().id, market: table.g.market, preset: table.g.preset, bots: table.g.bots }; put('g', table.g); } reset(); go('lobby'); } else { save('local', null); G = null; go('setup'); } },
+    undo: () => { const p = hist.pop(); if (!p) return; const n = JSON.parse(JSON.stringify(p)); n.v = G.s.v + 1; sel = null; picks = []; endArmed = false; commit(n); render(); },
+    catch: () => move({ a: 'catch' }),
+    end: () => { const s = G.s, can = s.t.hauls > 0 && !s.t.bought.length && s.order.some(id => C[id].c >= 2 && buyable(s, id)); if (can && !endArmed) { endArmed = true; render(); return; } move({ a: 'end' }); },
+    unsel: () => { sel = null; render(); }, play: () => move({ a: 'play', i: sel.i }), buy: () => buy(sel.id), taken: () => move({ a: 'answer', v: sel.id }),
+    confirm: () => move({ a: 'answer', v: picks.slice() }),
+    opt: d => { const a = G.s.ask; if (a.max === 1) return move({ a: 'answer', v: [+d.i] }); toggle(+d.i, a.max); render(); },
+    pick: d => { const a = G.s.ask; if (a.max === 1 && picks.includes(+d.i)) return on.confirm(); toggle(+d.i, a.max); render(); },
+    info: d => sheet(`${sheetHead(C[d.id].n)}${gallery([d.id])}`),
+    hand: d => {
+      const i = +d.i, a = myTurn() && G.s.ask;
+      if (a) { if (a.type === 'hand' && (!a.only || a.only.includes(i))) { toggle(i, a.max); render(); } return; }
+      if (myTurn() && E.canPlay(G.s, i) && (!touch || (sel && sel.z === 'hand' && sel.i === i))) return move({ a: 'play', i });
+      sel = touch && !(sel && sel.z === 'hand' && sel.i === i) ? { z: 'hand', i } : null;
+      if (!touch && myTurn()) toast(C[d.id].k === 'crew' ? 'No orders left this turn.' : 'This card can’t be played. It counts at the end.'); render();
+    },
+    market: d => {
+      const a = myTurn() && G.s.ask;
+      if (!touch) { if (a) { if (a.type === 'market' && a.ids.includes(d.id)) move({ a: 'answer', v: d.id }); } else if (myTurn()) buyable(G.s, d.id) ? buy(d.id) : toast(whyNot(G.s, d.id)); return; }
+      sel = sel && sel.z === 'market' && sel.id === d.id ? null : { z: 'market', id: d.id }; render();
+    },
+  };
+  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (touch) $('#tip').hidden = true; }, true);
+  addEventListener('click', e => {
+    if (e.target.id === 'sheet') return sheet();
+    const b = e.target.closest('[data-a]'); if (!b) { if (view === 'game' && sel && !e.target.closest('#peek')) { sel = null; render(); } return; }
+    if (b.disabled) return; if (b.closest('form')) e.preventDefault();
+    if (e.detail === 0) touch = false;   // keyboard activation acts straight away, like a mouse
+    if (b.closest('#sheet') && ['quit', 'share', 'copycode'].includes(b.dataset.a)) sheet();
+    on[b.dataset.a](b.dataset);
+  });
+  addEventListener('submit', e => { e.preventDefault(); on.join(); });
+  addEventListener('input', e => { const i = e.target.dataset.seat; if (i) { S.seats[i].name = e.target.value; save('setup', S); } if (e.target.id === 'code') e.target.value = Net.clean(e.target.value); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#sheet').hidden) sheet(); else if (sel) { sel = null; render(); } $('#tip').hidden = true; } });
+  function tip(b) {
+    const T = $('#tip'); if (!b || touch) { T.hidden = true; return; } const id = b.dataset.id; if (!C[id]) return;
+    T.innerHTML = `<h3>${C[id].n}</h3><div class="meta">${meta(id)}</div>${textOf(id)}`; T.hidden = false;
+    const r = b.getBoundingClientRect(), t = T.getBoundingClientRect(); let x = r.left + r.width / 2 - t.width / 2, y = r.top - t.height - 10; if (y < 6) y = r.bottom + 10; if (y + t.height > innerHeight - 6) { y = Math.max(6, innerHeight - t.height - 6); x = r.right + 10 + t.width > innerWidth ? r.left - t.width - 10 : r.right + 10; }
+    T.style.left = Math.max(6, Math.min(innerWidth - t.width - 6, x)) + 'px'; T.style.top = y + 'px';
+  }
+  addEventListener('pointerover', e => { if (e.pointerType === 'mouse') { touch = false; tip(e.target.closest && e.target.closest('.card[data-id]')); } });
+  addEventListener('focusin', e => { if (!touch && e.target.matches && e.target.matches('.card[data-id]:focus-visible')) tip(e.target); });
+  let rt; const re = () => { clearTimeout(rt); rt = setTimeout(() => { if (view === 'home' || view === 'game' || !(document.activeElement && document.activeElement.tagName === 'INPUT')) render(); }, 60); };
+  addEventListener('resize', re); addEventListener('orientationchange', re); if (window.visualViewport) visualViewport.addEventListener('resize', re);
+  addEventListener('hashchange', () => { const c = Net.clean(location.hash); if (c.length === 8 && (!table || table.code !== c)) { if (table) leave(false); location.hash = c; go('online'); } });
+
+  // ---- start: pick up where this device left off --------------------------------------
+  const h = Net.clean(location.hash), last = load('online');
+  if (h.length === 8) { view = 'online'; render(); if (last && last.code === h && me().name) enter(h); } else if (load('active') && load('local')) on.resume(); else render();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => view === 'game' && render());
+})();
