@@ -2,7 +2,7 @@
    effects in engine.js. ui.js hands in the helpers it shares with the game. */
 function CardEditor(X) {
   const { E, I, esc, sheet, sheetHead, toast, go, render } = X, FX = E.FX, C = E.C;
-  let id = null, d = null, fresh = false, was = '';      // the card being edited, and how it looked when opened
+  let id = null, d = null, fresh = false, was = '', more = false;      // the card being edited, and how it looked when opened
 
   // ---- the list of cards -----------------------------------------------------------
   function list() {
@@ -18,27 +18,39 @@ function CardEditor(X) {
 
   // ---- the form --------------------------------------------------------------------
   // data-p is the path of a value inside the card, such as do.1.2
-  const at = path => path.split('.').reduce((o, k) => o == null ? o : o[k], d);
+  const at = path => String(path).split('.').reduce((o, k) => o == null ? o : o[k], d);
   const put = (path, v) => { const k = path.split('.'), last = k.pop(), o = k.reduce((o, x) => o[x], d); if (v === undefined) delete o[last]; else o[last] = v; };
   const step = (p, v, a, b, label) => `<span class="step" role="group" aria-label="${esc(label)}"><button data-a="cardstep" data-p="${p}" data-n="-1" data-lo="${a}" data-hi="${b}" ${v <= a ? 'disabled' : ''} aria-label="Less">−</button><output>${v}</output><button data-a="cardstep" data-p="${p}" data-n="1" data-lo="${a}" data-hi="${b}" ${v >= b ? 'disabled' : ''} aria-label="More">+</button></span>`;
   const pickOne = (p, v, opts, label) => `<select data-p="${p}" aria-label="${esc(label)}">${opts.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   const row = (label, body, note = '') => `<div class="fr"><span class="fl">${label}</span><span class="fc">${body}</span>${note ? `<small>${note}</small>` : ''}</div>`;
-  // what each number of an effect means, for the few that have more than one
-  const NAMES = { banish: ['At least', 'At most', 'Bonus'], pack: ['At least', 'At most', 'Bonus'], take: ['Costing up to', 'Goes to'], gain: ['Card', 'Goes to'], ifHeat: ['Heat at least'], spend: ['Favours'], swap: ['Extra cost'], cashIn: ['Costing up to'], twice: ['Costing up to'], drawTo: ['Hand size'], heatTake: ['Above the heat'], cycle: ['Extra cards'] };
+  // what each setting of an effect means, for those with more than one
+  const NAMES = { banish: ['At least', 'At most', 'Bonus'], pack: ['At least', 'At most', 'Bonus'], take: ['Costing up to', 'Goes to', 'Type'], gain: ['Card', 'Goes to'], ifHeat: ['Heat at least'], spend: ['Favours'], swap: ['Extra cost'], cashIn: ['Costing up to'], twice: ['Costing up to'], drawTo: ['Hand size'], heatTake: ['Above the heat'], cycle: ['Extra cards'],
+    ifThen: ['Check', 'Is', 'Number'], each: ['Count', 'For every'], choose: ['How many'], repeat: ['Times'], others: ['Who', 'Kind'], pass: ['Cards', 'Direction'], dig: ['How many', 'Look for', 'Goes to'], sift: ['How many', 'Keep', 'Then'], discardTo: ['Hand size'], salvage: ['Costing up to', 'Goes to'], borrow: ['Costing up to'], bazaar: ['Cards shown', 'Buying'], control: ['Cards'] };
+  const NEST = { ifHeat: ['', 'Then', 'Otherwise'], ifThen: ['', '', '', 'Then', 'Otherwise'], spend: ['', 'To get'], others: ['', '', 'What they do'], later: ['Then'], may: ['If they say yes'], challenge: ['If they can’t match it'] };
   const WHERE = { disc: 'Discard pile', deck: 'Top of deck', hand: 'Hand' };
+  const nests = f => f.p.includes('fx') || f.p.includes('opts');
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
   function effects(p, fx, depth = 0) {
-    const groups = {}; for (const [k, f] of Object.entries(FX)) if (depth < 2 || !f.p.includes('fx')) (groups[f.g] = groups[f.g] || []).push([k, f.l]);
     return `<div class="fx">${fx.map(([op, ...a], i) => {
       const f = FX[op], q = `${p}.${i}`;
       const ctl = f.p.map((s, j) => {
         const v = a[j], qq = `${q}.${j + 1}`, name = (NAMES[op] || [])[j] || 'Amount';
-        if (s === 'fx') return `<div class="nest"><span class="fl">${op === 'ifHeat' ? j === 1 ? 'Then' : 'Otherwise' : 'To get'}</span>${effects(qq, v, depth + 1)}</div>`;
-        const body = s === 'card' ? pickOne(qq, v, E.BASE.map(k => [k, C[k].n]), name) : Array.isArray(s) ? step(qq, v, s[1], s[2], name) : pickOne(qq, v, Object.keys(s).map(k => [k, s === E.WHERE ? WHERE[k] : s[k].charAt(0).toUpperCase() + s[k].slice(1)]), name);
+        if (s === 'fx') return `<div class="nest"><span class="fl">${(NEST[op] || [])[j] || 'Steps'}</span>${effects(qq, v, depth + 1)}</div>`;
+        if (s === 'opts') return v.map((o, k) => `<div class="nest"><div class="ft"><span class="fl">Option ${k + 1}</span>${v.length > 2 ? `<button class="icb sm" data-a="cardopt" data-p="${qq}" data-i="${k}" aria-label="Remove option ${k + 1}">${I('x')}</button>` : ''}</div>${effects(`${qq}.${k}`, o, depth + 1)}</div>`).join('') + (v.length < 5 ? `<button class="pill" data-a="cardopt" data-p="${qq}">+ Another option</button>` : '');
+        const body = s === 'card' ? pickOne(qq, v, E.BASE.map(k => [k, C[k].n]), name) : Array.isArray(s) ? step(qq, v, s[1], op === 'choose' ? a[1].length - 1 : s[2], name) : pickOne(qq, v, Object.keys(s).map(k => [k, s === E.WHERE ? WHERE[k] : cap(s[k])]), name);
         return `<label class="pm"><span>${name}</span>${body}</label>`;
       }).join('');
-      return `<div class="fe"><div class="ft"><b>${f.l}</b>${i ? `<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="-1" aria-label="Move up">↑</button>` : ''}${i < fx.length - 1 ? `<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="1" aria-label="Move down">↓</button>` : ''}<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="0" aria-label="Remove ${esc(f.l)}">${I('x')}</button></div>${ctl ? `<div class="fp">${ctl}</div>` : ''}</div>`;
-    }).join('')}${fx.length < 8 ? `<select class="addfx" data-p="${p}" data-add="1" aria-label="Add an effect"><option value="">+ Add an effect</option>${Object.entries(groups).map(([g, x]) => `<optgroup label="${g}">${x.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}</div>`;
+      return `<div class="fe${nests(f) ? ' deep' : ''}"><div class="ft"><b>${f.l}</b>${i ? `<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="-1" aria-label="Move up">↑</button>` : ''}${i < fx.length - 1 ? `<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="1" aria-label="Move down">↓</button>` : ''}<button class="icb sm" data-a="cardfx" data-p="${p}" data-i="${i}" data-n="0" aria-label="Remove ${esc(f.l)}">${I('x')}</button></div>${ctl ? `<div class="fp">${ctl}</div>` : ''}</div>`;
+    }).join('')}${fx.length < 8 ? `<button class="addfx" data-a="cardadd" data-p="${p}" data-n="${depth}">+ Add a step</button>` : ''}</div>`;
   }
+  // the list of steps to add, by group, with a search box
+  function steps(p, depth) {
+    const groups = {}; for (const [k, f] of Object.entries(FX)) if (depth < E.DEEP || !nests(f)) (groups[f.g] = groups[f.g] || []).push([k, f]);
+    const first = ['Basics', 'Logic', 'Other houses'], names = [...first.filter(g => groups[g]), ...Object.keys(groups).filter(g => !first.includes(g))];
+    const say = f => f.h || E.textOf([[Object.keys(FX).find(k => FX[k] === f), ...blank(f)]]);
+    sheet(`${sheetHead('Add a step')}<input data-p="?" placeholder="Search" aria-label="Search the steps" autocomplete="off">${names.map(g => `<section class="sg"><h3>${g}</h3><div class="sl">${groups[g].map(([k, f]) => `<button data-a="cardput" data-p="${p}" data-id="${k}"><b>${f.l}</b><small>${esc(say(f))}</small></button>`).join('')}</div></section>`).join('')}`);
+  }
+  const blank = f => f.p.map(s => s === 'fx' ? [] : s === 'opts' ? [[], []] : s === 'card' ? 'salt' : Array.isArray(s) ? s[0] : Object.keys(s)[0]);
   // the card as it stands, with everything filled in, put in force so the normal card drawing can show it
   function look() { C[id] = E.finish(E.cleanCard(id, d)); return C[id]; }
   function preview() {
@@ -61,15 +73,21 @@ function CardEditor(X) {
       ${k === 'money' || k === 'decree' ? `<h3>When you play it</h3>${effects('do', d.do || [])}` : ''}
       ${k === 'decree' ? `<h3>Season bonus</h3>${row('Season', pickOne('season.0', d.season ? d.season[0] : '', SEAS, 'Season'))}${d.season ? row('How it works', pickOne('season.2', String(d.season[2] || 0), [['0', 'Added to the normal effect'], ['1', 'Replaces the normal effect']], 'How it works')) + effects('season.1', d.season[1]) : ''}
       <h3>Defence</h3><label class="ck"><input type="checkbox" data-p="shield"${d.shield ? ' checked' : ''}><span>While this is in your hand, trouble can’t touch you</span></label>` : ''}
-      ${k === 'tape' ? '' : `<h3>When you buy it</h3>${effects('buy', d.buy || [])}`}
-      <h3>Your own wording</h3><textarea id="ctxt" data-p="txt" maxlength="220" rows="3" placeholder="Leave empty to use the text written from the effects">${esc(d.txt || '')}</textarea><p class="note">This only changes the words. The effects above decide what the card does.</p>
-      <div class="foot"><button class="btn go" data-a="cardsave">Save card</button>${fresh ? '' : `<button class="btn" data-a="cardcopy">Make a copy</button>`}${X.edits()[id] ? `<button class="btn" data-a="cardreset">${E.BUILTIN[id] ? 'Back to the original' : 'Delete card'}</button>` : ''}</div>
+      ${k === 'tape' ? '' : `<button class="more" data-a="cardmore" aria-expanded="${more}"><b>Triggers${fixed ? '' : ' and split pile'}</b><small>When you buy, get or banish it${k === 'decree' ? ', and reactions' : ''}</small><span>${more ? '−' : '+'}</span></button>${more ? `
+      <h3>When you buy it</h3>${effects('buy', d.buy)}
+      <h3>When you get it, bought or taken</h3>${effects('gain', d.gain)}
+      <h3>When you banish it</h3>${effects('lost', d.lost)}
+      ${k === 'decree' ? `<h3>When another house plays trouble</h3><p class="note">Happens by itself while this card is in your hand, before the trouble does.</p>${effects('react', d.react)}` : ''}
+      ${fixed ? '' : `<h3>Split pile</h3><p class="note">Pick a card to lie under this one. The pile then holds half as many of each, and the lower card comes up when these run out.</p>${row('Card underneath', pickOne('split', d.split || '', [['', 'None'], ...E.CREW.filter(x => x !== id).sort((x, y) => C[x].n.localeCompare(C[y].n)).map(x => [x, C[x].n])], 'Card underneath'))}`}` : ''}`}
+      <h3>Your own wording</h3><textarea id="ctxt" data-p="txt" maxlength="400" rows="3" placeholder="Leave empty to use the text written from the effects">${esc(d.txt || '')}</textarea><p class="note">This only changes the words. The effects above decide what the card does.</p>
+      <div class="foot"><button class="btn go" data-a="cardsave">Save card</button><button class="btn sun" data-a="cardtry">Try this card</button>${fresh ? '' : `<button class="btn" data-a="cardcopy">Make a copy</button>`}${X.edits()[id] ? `<button class="btn" data-a="cardreset">${E.BUILTIN[id] ? 'Back to the original' : 'Delete card'}</button>` : ''}</div>
       </div></div></div></div></div>`;
   }
 
   const clone = o => JSON.parse(JSON.stringify(o)), state = () => JSON.stringify(E.cleanCard(id, d));
+  const LISTS = ['do', 'buy', 'gain', 'lost', 'react'];
   // C also holds what follows from the data; cleanCard keeps only the data itself
-  function open(k, from) { id = k; d = clone(from); for (const f of ['do', 'buy']) d[f] = d[f] || []; was = fresh ? '' : state(); go('edit'); }
+  function open(k, from) { id = k; d = clone(from); for (const f of LISTS) d[f] = d[f] || []; more = LISTS.slice(1).some(f => d[f].length) || !!d.split; was = fresh ? '' : state(); go('edit'); }
   const newId = () => { let k; do k = 'c' + Net.id().slice(0, 9); while (C[k]); return k; };
   const store = e => X.store(e);
   function keep() {
@@ -93,6 +111,11 @@ function CardEditor(X) {
     cardkind: b => { d.k = b.id; if (b.id === 'money' && !d.coin) d.coin = 2; if (b.id === 'points' && !d.light && !d.per) d.light = 2; if (b.id !== 'decree') delete d.season; render(); },
     cardstep: b => { const v = Math.max(+b.lo, Math.min(+b.hi, (+at(b.p) || 0) + +b.n)); put(b.p, v); const m = /^(.*)\.([12])$/.exec(b.p), e = m && at(m[1]); if (e && (e[0] === 'banish' || e[0] === 'pack') && e[1] > e[2]) e[m[2] === '1' ? 2 : 1] = v; render(); },
     cardfx: b => { const a = at(b.p), i = +b.i, n = +b.n; if (!n) a.splice(i, 1); else [a[i], a[i + n]] = [a[i + n], a[i]]; render(); },
+    cardadd: b => steps(b.p, +b.n),
+    cardput: b => { at(b.p).push([b.id, ...blank(FX[b.id])]); sheet(); render(); },
+    cardopt: b => { const o = at(b.p); if (b.i == null) o.push([]); else o.splice(+b.i, 1); const e = at(b.p.replace(/\.\d+$/, '')); e[1] = Math.min(e[1], o.length - 1); render(); },
+    cardmore: () => { more = !more; render(); },
+    cardtry: () => X.trial(id, E.cleanCard(id, d)),
     cardpic: () => sheet(`${sheetHead('Pick a picture')}<div class="pics">${Art.all.map(k => `<button data-a="cardart" data-id="${k}" class="${(d.art || id) === k ? 'on' : ''}" aria-label="${esc(E.BUILTIN[k] ? E.BUILTIN[k].n : k.slice(1))}">${Art.card(k)}</button>`).join('')}</div>`),
     cardart: b => { if (b.id === id) delete d.art; else d.art = b.id; sheet(); render(); },
     cardshare: () => { const n = Object.keys(X.edits()).length; sheet(`${sheetHead('Copy or load cards')}<p>Friends who join your online table get your cards by themselves. Use this to move cards to another device or keep a copy.</p>${n ? `<div class="foot"><button class="btn go" data-a="cardout">Copy my ${n === 1 ? 'card' : n + ' cards'} as text</button></div>` : ''}<h3>Load cards</h3><textarea id="cardin" rows="4" placeholder="Paste card text here" aria-label="Card text"></textarea><p class="err" id="cerr" role="alert"></p><div class="foot"><button class="btn" data-a="cardload">Load these cards</button></div>`); },
@@ -110,7 +133,7 @@ function CardEditor(X) {
   // typing and choosing in the form
   function input(e, done) {
     const p = e.dataset.p, v = e.value;
-    if (e.dataset.add) { if (!v) return; at(p).push([v, ...FX[v].p.map(s => s === 'fx' ? [] : s === 'card' ? 'salt' : Array.isArray(s) ? s[0] : Object.keys(s)[0])]); return render(); }
+    if (p === '?') { const q = v.trim().toLowerCase(); for (const g of document.querySelectorAll('.sg')) { let any = false; for (const x of g.querySelectorAll('button')) { x.hidden = !x.textContent.toLowerCase().includes(q); any = any || !x.hidden; } g.hidden = !any; } return; }
     if (p === 'n' || p === 'txt') { put(p, v); document.querySelector('#pv').innerHTML = preview(); return; }
     if (!done) return;
     if (p === 'shield') { if (e.checked) d.shield = 1; else delete d.shield; }
@@ -118,6 +141,7 @@ function CardEditor(X) {
     else if (p === 'season.0') { if (v) d.season = d.season ? [v, d.season[1], d.season[2]] : [v, [['cards', 1]], 0]; else delete d.season; }
     else if (p === 'season.2') d.season[2] = +v;
     else if (p === 'hot') { if (v) d.hot = +v; else delete d.hot; }
+    else if (p === 'split') { if (v) d.split = v; else delete d.split; }
     else if (p === 'of') { if (v) { d.of = v; d.per = d.per || 3; } else { delete d.per; delete d.of; } }
     else put(p, v);
     render();
